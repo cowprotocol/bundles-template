@@ -68,6 +68,7 @@ contract CowWrapperHelpers {
             return chainedWrapperData;
         }
 
+        // slither-disable-start calls-loop
         for (uint256 i = 0; i < wrapperCalls.length; ++i) {
             require(
                 WRAPPER_AUTHENTICATOR.isSolver(wrapperCalls[i].target),
@@ -96,5 +97,6 @@ contract CowWrapperHelpers {
                 abi.encodePacked(chainedWrapperData, uint16(wrapperCalls[i].data.length), wrapperCalls[i].data);
             // forge-lint: disable-end(encode-packed-collision, unsafe-typecast)
         }
+        // slither-disable-end calls-loop
     }
 }

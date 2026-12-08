@@ -8,7 +8,7 @@ import {CowWrapper, ICowSettlement} from "../CowWrapper.sol";
 /// @notice Minimal example wrapper that adds no logic and passes straight through to the next step in the chain
 contract EmptyWrapper is CowWrapper {
     /// @notice A human readable label for this wrapper
-    string public override name = "Empty Wrapper";
+    string public constant override name = "Empty Wrapper"; // solhint-disable-line const-name-snakecase
 
     /// @notice Constructs a new EmptyWrapper
     /// @param settlement_ The CoW settlement contract

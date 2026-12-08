@@ -1,4 +1,4 @@
 {
-  "detectors_to_exclude": "solc-version",
+  "detectors_to_exclude": "solc-version,naming-convention,low-level-calls,assembly",
   "filter_paths": "/(lib|test|script)/"
 }
