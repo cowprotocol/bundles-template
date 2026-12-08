@@ -1,8 +1,17 @@
 {
   "extends": "solhint:recommended",
   "rules": {
-    "compiler-version": ["error", "^0.8"],
+    "compiler-version": [
+      "error",
+      "^0.8"
+    ],
     "import-path-check": "off",
-    "use-natspec": "warn"
+    "use-natspec": "warn",
+    "func-visibility": [
+      "warn",
+      {
+        "ignoreConstructors": true
+      }
+    ]
   }
 }

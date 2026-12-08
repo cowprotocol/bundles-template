@@ -4,6 +4,7 @@ pragma solidity ^0.8;
 import {ICowAuthentication, ICowWrapper} from "./CowWrapper.sol";
 
 /// @title CoW Protocol Wrapper Helpers
+/// @author CoW Foundation
 /// @notice Helper contract providing validation and encoding utilities for CoW Protocol wrapper chains
 /// @dev This contract is not designed to be gas-efficient and is intended for off-chain use only.
 contract CowWrapperHelpers {
@@ -48,6 +49,7 @@ contract CowWrapperHelpers {
         WRAPPER_AUTHENTICATOR = wrapperAuthenticator_;
     }
 
+    // forge-lint: disable-next-item(calls-loop, require-revert-in-loop)
     /// @notice Validates a wrapper chain configuration and builds the properly formatted wrapper data
     /// @dev Performs comprehensive validation of the wrapper chain before encoding:
     ///      1. Verifies each wrapper is authenticated via WRAPPER_AUTHENTICATOR
@@ -57,8 +59,7 @@ contract CowWrapperHelpers {
     /// See CowWrapper.wrappedSettle for more information about how the wrapper data chain is encoded
     /// @param wrapperCalls Array of calls in execution order
     /// @return chainedWrapperData The encoded wrapper data ready to be passed to the first wrapper's wrappedSettle
-    // forge-lint: disable-next-item(calls-loop, require-revert-in-loop)
-    function verifyAndBuildWrapperData(WrapperCall[] memory wrapperCalls)
+    function verifyAndBuildWrapperData(WrapperCall[] calldata wrapperCalls)
         external
         view
         returns (bytes memory chainedWrapperData)
@@ -67,7 +68,7 @@ contract CowWrapperHelpers {
             return chainedWrapperData;
         }
 
-        for (uint256 i = 0; i < wrapperCalls.length; i++) {
+        for (uint256 i = 0; i < wrapperCalls.length; ++i) {
             require(
                 WRAPPER_AUTHENTICATOR.isSolver(wrapperCalls[i].target),
                 WrapperNotAuthorized(i, wrapperCalls[i].target, address(WRAPPER_AUTHENTICATOR))
@@ -76,6 +77,7 @@ contract CowWrapperHelpers {
             require(address(wrapperCalls[i].target).code.length > 0, WrapperHasNoCode(i, wrapperCalls[i].target));
 
             // The wrapper data must be parsable
+            // solhint-disable-next-line no-empty-blocks
             try ICowWrapper(wrapperCalls[i].target).validateWrapperData(wrapperCalls[i].data) {}
             catch (bytes memory err) {
                 revert WrapperDataMalformed(i, err);
@@ -85,6 +87,7 @@ contract CowWrapperHelpers {
                 chainedWrapperData = abi.encodePacked(chainedWrapperData, wrapperCalls[i].target);
             }
 
+            // solhint-disable-next-line gas-strict-inequalities
             require(wrapperCalls[i].data.length <= type(uint16).max, WrapperDataTooLong(i, wrapperCalls[i].data.length));
             // Packed encoding is the wire format expected by CowWrapper. It is unambiguous because each wrapper's data
             // is prefixed by its length. Casting to uint16 is safe because the length was checked just above.

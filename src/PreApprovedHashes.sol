@@ -2,6 +2,7 @@
 pragma solidity ^0.8;
 
 /// @title PreApprovedHashes
+/// @author CoW Foundation
 /// @notice Abstract contract for managing pre-approved operation hashes
 /// @dev Allows users to pre-approve specific operations without requiring signatures each time
 abstract contract PreApprovedHashes {
@@ -14,9 +15,14 @@ abstract contract PreApprovedHashes {
     mapping(address => mapping(bytes32 => uint256)) public preApprovedHashes;
 
     /// @notice Event emitted when an owner pre-approves or revokes a hash
-    event PreApprovedHash(address indexed owner, bytes32 indexed hash, bool approved);
+    /// @param owner The address that set the approval
+    /// @param hash The hash being approved or revoked
+    /// @param approved True if approved, false if revoked
+    event PreApprovedHash(address indexed owner, bytes32 indexed hash, bool approved); // solhint-disable-line gas-indexed-events
 
     /// @notice Event emitted when a pre-approved hash is used and is no longer valid because its consumed
+    /// @param owner The address whose approval was consumed
+    /// @param hash The hash that was consumed
     event PreApprovedHashConsumed(address indexed owner, bytes32 indexed hash);
 
     /// @notice Revert reason given when a hash has already been consumed, and therefore cannot be used

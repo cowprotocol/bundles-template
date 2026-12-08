@@ -55,7 +55,7 @@ contract CowWrapperTest is Test {
     function _createSimpleSettleData(uint256 tokenCount) private returns (bytes memory) {
         address[] memory tokens = new address[](tokenCount);
         uint256[] memory clearingPrices = new uint256[](tokenCount);
-        for (uint256 i = 0; i < tokenCount; i++) {
+        for (uint256 i = 0; i < tokenCount; ++i) {
             tokens[i] = makeAddr(string(abi.encodePacked("Settle Token #", vm.toString(i + 1))));
             clearingPrices[i] = 100 * (i + 1);
         }
@@ -237,7 +237,7 @@ contract CowWrapperTest is Test {
         vm.expectCall(address(mockSettlement), 0, settleData, 1);
 
         vm.prank(solver);
-        require(
+        assertTrue(
             wrapper1.wrappedSettle(settleData, wrapperData) == ICowWrapper.wrappedSettle.selector,
             "Expected return selector"
         );
@@ -249,7 +249,7 @@ contract CowWrapperTest is Test {
         // Create maximum length wrapper data (65535 bytes)
         // Format: [2-byte length = 0xFFFF][65535 bytes of data]
         bytes memory maxData = new bytes(65_535);
-        for (uint256 i = 0; i < 65_535; i++) {
+        for (uint256 i = 0; i < 65_535; ++i) {
             // casting to 'uint8' is safe because its already being truncated ty less than the maximum value by the modulo
             // forge-lint: disable-next-line(unsafe-typecast)
             maxData[i] = bytes1(uint8(i % 256));
@@ -261,7 +261,7 @@ contract CowWrapperTest is Test {
         vm.expectCall(address(mockSettlement), 0, settleData, 1);
 
         vm.prank(solver);
-        require(
+        assertTrue(
             wrapper1.wrappedSettle(settleData, wrapperData) == ICowWrapper.wrappedSettle.selector,
             "Expected return selector"
         );
@@ -284,7 +284,7 @@ contract CowWrapperTest is Test {
 
         // Create maximum length wrapper data followed by next wrapper address
         bytes memory maxData = new bytes(65_535);
-        for (uint256 i = 0; i < 65_535; i++) {
+        for (uint256 i = 0; i < 65_535; ++i) {
             // casting to 'uint8' is safe because its already being truncated ty less than the maximum value by the modulo
             // forge-lint: disable-next-line(unsafe-typecast)
             maxData[i] = bytes1(uint8(i % 256));
@@ -298,7 +298,7 @@ contract CowWrapperTest is Test {
         vm.expectCall(address(wrapper2), 0, abi.encodePacked(ICowWrapper.wrappedSettle.selector), 1);
 
         vm.prank(solver);
-        require(
+        assertTrue(
             wrapper1.wrappedSettle(settleData, wrapperData) == ICowWrapper.wrappedSettle.selector,
             "Expected return selector"
         );

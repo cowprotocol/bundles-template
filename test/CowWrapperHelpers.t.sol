@@ -9,15 +9,15 @@ import {Test} from "forge-std/Test.sol";
 import {EmptyWrapper} from "../src/examples/EmptyWrapper.sol";
 
 contract CowWrapperHelpersTest is Test {
-    CowWrapperHelpers helpers;
-    MockCowAuthentication wrapperAuth;
-    MockCowSettlement mockSettlement;
+    CowWrapperHelpers internal helpers;
+    MockCowAuthentication internal wrapperAuth;
+    MockCowSettlement internal mockSettlement;
 
-    EmptyWrapper wrapper1;
-    EmptyWrapper wrapper2;
-    EmptyWrapper wrapper3;
+    EmptyWrapper internal wrapper1;
+    EmptyWrapper internal wrapper2;
+    EmptyWrapper internal wrapper3;
 
-    uint256 constant TOO_LONG_LENGTH = 65_536;
+    uint256 internal constant TOO_LONG_LENGTH = 65_536;
 
     function setUp() public {
         wrapperAuth = new MockCowAuthentication();

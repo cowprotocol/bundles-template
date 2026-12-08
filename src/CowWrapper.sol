@@ -14,7 +14,9 @@ pragma solidity ^0.8;
 
 /// @title CoW Protocol Authentication Interface
 /// @author CoW DAO developers
+/// @notice Determines which addresses are authorized solvers
 interface ICowAuthentication {
+    /// @notice Checks whether an address is an authenticated solver
     /// @dev determines whether the provided address is an authenticated solver.
     /// @param prospectiveSolver the address of prospective solver.
     /// @return true when prospectiveSolver is an authenticated solver, otherwise false.
@@ -22,10 +24,13 @@ interface ICowAuthentication {
 }
 
 /// @title CoW Protocol Settlement Interface
+/// @author CoW Foundation
 /// @notice Minimal interface for CoW Protocol's settlement contract
 /// @dev Used for type-safe calls to the settlement contract's settle function
 interface ICowSettlement {
     /// @notice Trade data structure matching GPv2Settlement
+    /// @dev Field order must match GPv2Settlement's ABI encoding, so it cannot be repacked.
+    // solhint-disable-next-line gas-struct-packing
     struct Trade {
         uint256 sellTokenIndex;
         uint256 buyTokenIndex;
@@ -57,6 +62,8 @@ interface ICowSettlement {
     function domainSeparator() external view returns (bytes32);
 
     /// @notice Allows for approval of orders by submitting an authorized hash on-chain prior to order execution.
+    /// @param orderUid The unique identifier of the order to pre-sign
+    /// @param signed True to set the pre-signature, false to revoke it
     function setPreSignature(bytes calldata orderUid, bool signed) external;
 
     /// @notice Settles a batch of trades atomically
@@ -73,6 +80,7 @@ interface ICowSettlement {
 }
 
 /// @title CoW Protocol Wrapper Interface
+/// @author CoW DAO developers
 /// @notice Interface for wrapper contracts that add custom logic around CoW settlements
 /// @dev Wrappers can be chained together to compose multiple settlement operations
 interface ICowWrapper {
@@ -114,6 +122,7 @@ interface ICowWrapper {
 }
 
 /// @title CoW Protocol Wrapper Base Contract
+/// @author CoW DAO developers
 /// @notice Abstract base contract for creating wrapper contracts around CoW Protocol settlements
 /// @dev A wrapper enables custom pre/post-settlement and context-setting logic and can be chained with other wrappers.
 ///      Wrappers must:
@@ -225,9 +234,12 @@ abstract contract CowWrapper is ICowWrapper {
     /// @return returnData The return data if it was successful
     function _callWithBubbleRevert(address target, bytes memory data) internal returns (bytes memory returnData) {
         bool success;
+        // Low-level call is required so the raw revert data can be bubbled up unchanged.
+        // solhint-disable-next-line avoid-low-level-calls
         (success, returnData) = target.call(data);
         if (!success) {
             // Bubble up the revert reason from the next wrapper. Assembly is unfortunately required to do this.
+            // solhint-disable-next-line no-inline-assembly
             assembly ("memory-safe") {
                 revert(add(returnData, 0x20), mload(returnData))
             }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// solhint-disable one-contract-per-file
 pragma solidity ^0.8;
 
 import {ICowAuthentication, ICowSettlement} from "../../src/CowWrapper.sol";
@@ -49,8 +50,8 @@ contract MockCowSettlement is ICowSettlement {
         external
         override
     {
-        for (uint256 i = 0; i < interactions.length; i++) {
-            for (uint256 j = 0; j < interactions[i].length; j++) {
+        for (uint256 i = 0; i < interactions.length; ++i) {
+            for (uint256 j = 0; j < interactions[i].length; ++j) {
                 Address.functionCall(interactions[i][j].target, interactions[i][j].callData);
             }
         }
