@@ -13,7 +13,7 @@ pragma solidity ^0.8;
  */
 
 /// @title CoW Protocol Authentication Interface
-/// @author CoW DAO developers
+/// @author CoW Foundation
 /// @notice Determines which addresses are authorized solvers
 interface ICowAuthentication {
     /// @notice Checks whether an address is an authenticated solver
@@ -80,7 +80,7 @@ interface ICowSettlement {
 }
 
 /// @title CoW Protocol Wrapper Interface
-/// @author CoW DAO developers
+/// @author CoW Foundation
 /// @notice Interface for wrapper contracts that add custom logic around CoW settlements
 /// @dev Wrappers can be chained together to compose multiple settlement operations
 interface ICowWrapper {
@@ -122,7 +122,7 @@ interface ICowWrapper {
 }
 
 /// @title CoW Protocol Wrapper Base Contract
-/// @author CoW DAO developers
+/// @author CoW Foundation
 /// @notice Abstract base contract for creating wrapper contracts around CoW Protocol settlements
 /// @dev A wrapper enables custom pre/post-settlement and context-setting logic and can be chained with other wrappers.
 ///      Wrappers must:
