@@ -6,6 +6,6 @@
   "license": "(MIT OR Apache-2.0)",
   "packageManager": "pnpm@11.25.0",
   "devDependencies": {
-    "solhint": "6.2.1"
+    "solhint": "6.2.3"
   }
 }
