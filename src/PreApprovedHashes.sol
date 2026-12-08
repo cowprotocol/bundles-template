@@ -57,4 +57,20 @@ abstract contract PreApprovedHashes {
     function isHashPreApproved(address owner, bytes32 hash) public view returns (bool) {
         return preApprovedHashes[owner][hash] == PRE_APPROVED;
     }
+
+    /// @notice Check if a hash is pre-approved for an owner. If it is, changes it to be consumed.
+    /// @param owner The owner address
+    /// @param hash The hash to check
+    /// @dev Unused in this repo; kept for wrappers built on this template that consume pre-approvals.
+    // slither-disable-next-line dead-code
+    function _consumePreApprovedHash(address owner, bytes32 hash) internal {
+        if (preApprovedHashes[owner][hash] == PRE_APPROVED) {
+            preApprovedHashes[owner][hash] = CONSUMED;
+            emit PreApprovedHashConsumed(owner, hash);
+        } else if (preApprovedHashes[owner][hash] == CONSUMED) {
+            revert AlreadyConsumed(owner, hash);
+        } else {
+            revert HashNotApproved(owner, hash);
+        }
+    }
 }
