@@ -12,7 +12,6 @@ contract EmptyWrapper is CowWrapper {
         _next(settleData, remainingWrapperData);
     }
 
-    function validateWrapperData(bytes calldata wrapperData) external pure override {
-        // nothing to validate for the empty wrapper
-    }
+    // forge-lint: disable-next-item(empty-block)
+    function validateWrapperData(bytes calldata wrapperData) external pure override {}
 }

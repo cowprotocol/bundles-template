@@ -57,6 +57,7 @@ contract CowWrapperHelpers {
     /// See CowWrapper.wrappedSettle for more information about how the wrapper data chain is encoded
     /// @param wrapperCalls Array of calls in execution order
     /// @return chainedWrapperData The encoded wrapper data ready to be passed to the first wrapper's wrappedSettle
+    // forge-lint: disable-next-item(calls-loop, require-revert-in-loop)
     function verifyAndBuildWrapperData(WrapperCall[] memory wrapperCalls)
         external
         view
@@ -85,8 +86,12 @@ contract CowWrapperHelpers {
             }
 
             require(wrapperCalls[i].data.length <= type(uint16).max, WrapperDataTooLong(i, wrapperCalls[i].data.length));
+            // Packed encoding is the wire format expected by CowWrapper. It is unambiguous because each wrapper's data
+            // is prefixed by its length. Casting to uint16 is safe because the length was checked just above.
+            // forge-lint: disable-start(encode-packed-collision, unsafe-typecast)
             chainedWrapperData =
                 abi.encodePacked(chainedWrapperData, uint16(wrapperCalls[i].data.length), wrapperCalls[i].data);
+            // forge-lint: disable-end(encode-packed-collision, unsafe-typecast)
         }
     }
 }
