@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 pragma solidity ^0.8;
 
-import {ICowAuthentication, ICowSettlement} from "../../../src/CowWrapper.sol";
+import {ICowAuthentication, ICowSettlement} from "../../src/CowWrapper.sol";
 
 import {Address} from "openzeppelin-contracts/contracts/utils/Address.sol";
 
