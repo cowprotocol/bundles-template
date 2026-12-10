@@ -120,7 +120,7 @@ contract PreApprovedHashesUnitTest is Test {
         assertEq(
             c.preApprovedHashes(USER, hash),
             uint256(keccak256("PreApprovedHashes.PreApproved")),
-            "Should be PRE_APPROVED after approval"
+            "Should be PRE_APPROVED"
         );
 
         // After revocation, its CONSUMED
