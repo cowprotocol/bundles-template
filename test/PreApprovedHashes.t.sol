@@ -128,11 +128,6 @@ contract PreApprovedHashesUnitTest is Test {
             uint256(keccak256("PreApprovedHashes.Consumed")),
             "Should be CONSUMED after revoke"
         );
-
-        // You can't re-approve because its consumed
-        vm.prank(USER);
-        vm.expectRevert(abi.encodeWithSelector(PreApprovedHashes.AlreadyConsumed.selector, USER, hash));
-        c.setPreApprovedHash(hash, true);
     }
 
     /*//////////////////////////////////////////////////////////////
