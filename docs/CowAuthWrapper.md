@@ -117,11 +117,12 @@ Inherit from `CowAuthWrapper` and provide:
 - **Constructor arguments**:
   - `domainName` and `domainVersion`: your wrapper's EIP-712 domain, shown to users when signing (e.g.
     the same value as `name()`, and `"1"`).
-  - `wrapperStructDef`: the full EIP-712 definition of the envelope with your params struct as its second
-    field (e.g. `WrapperAndAppData(bytes32 nestedAppData,WrapperParams wrapperData)`).
-  - `referencedTypeDefs`: an array with one entry per struct type that the envelope references, directly
-    or not (e.g. `["WrapperParams(address target,uint128 amount,string label)"]`). They can be in any order:
-    the constructor sorts them into EIP-712 canonical order. It reverts if two of them share a name.
+  - `paramsTypeName`: the EIP-712 type name of your params struct (e.g. `WrapperParams`). The constructor
+    builds the envelope from it as `WrapperAndAppData(bytes32 nestedAppData,WrapperParams wrapperData)`.
+  - `paramsTypeDefs`: an array with one entry for your params struct and one for each struct type it
+    references, directly or not (e.g. `["WrapperParams(address target,uint128 amount,string label)"]`).
+    They can be in any order: the constructor sorts them into EIP-712 canonical order. It reverts if two of
+    them share a name.
 - **`_authorizingOwner(orderData, params)`**: the account whose signature or pre-approval should be signing the
   order. It's OK for this value to be supplied as part of the signed `wrapperData`.
 - **`_authedWrap(settleData, params, remaining)`**: your logic. It must call `_next(settleData, remaining)`.

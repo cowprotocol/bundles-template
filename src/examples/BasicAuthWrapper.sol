@@ -12,22 +12,17 @@ struct WrapperParams {
 
 // solhint-disable gas-small-strings
 
-// EIP-712 type hash of the above WrapperParams structure.
-bytes32 constant WRAPPER_PARAMS_TYPE_HASH = keccak256("WrapperParams(address target,uint128 amount,string label)");
+// EIP-712 description of the above WrapperParams structure.
 
-// EIP-712 definition of the `WrapperAndAppData` envelope struct (up to and including its own closing
-// parentheses), passed to CowAuthWrapper as `wrapperStructDef`. Its second field references `WrapperParams`.
-string constant WRAPPER_AND_APP_DATA_STRUCT_DEF = "WrapperAndAppData(bytes32 nestedAppData,WrapperParams wrapperData)";
+// Type name, passed to CowAuthWrapper as `paramsTypeName`.
+string constant WRAPPER_PARAMS_TYPE_NAME = "WrapperParams";
 
-// The referenced struct definitions the envelope depends on, passed to CowAuthWrapper as `referencedTypeDefs`.
-// Here that is just `WrapperParams`.
+// Type definition: it must start with `WRAPPER_PARAMS_TYPE_NAME`. Passed to CowAuthWrapper as the only entry of
+// `paramsTypeDefs`, since WrapperParams references no other struct type.
 string constant WRAPPER_PARAMS_STRUCT_DEF = "WrapperParams(address target,uint128 amount,string label)";
 
-// Type hash of the WrapperAndAppData envelope (including its referenced sub-type). Its effectively the concatenation of
-// WRAPPER_PARAMS_TYPE_HASH and WRAPPER_AND_DATA_STRUCT_DEF
-bytes32 constant WRAPPER_AND_APP_DATA_TYPE_HASH = keccak256(
-    "WrapperAndAppData(bytes32 nestedAppData,WrapperParams wrapperData)WrapperParams(address target,uint128 amount,string label)"
-);
+// Type hash: the keccak256 of `WRAPPER_PARAMS_STRUCT_DEF`.
+bytes32 constant WRAPPER_PARAMS_TYPE_HASH = keccak256("WrapperParams(address target,uint128 amount,string label)");
 
 // solhint-enable gas-small-strings
 
@@ -48,13 +43,11 @@ contract BasicAuthWrapper is CowAuthWrapper {
     /// @notice Constructs a new BasicAuthWrapper
     /// @param settlement The CoW settlement contract
     constructor(ICowSettlement settlement)
-        CowAuthWrapper(
-            WRAPPER_NAME, WRAPPER_VERSION, WRAPPER_AND_APP_DATA_STRUCT_DEF, _referencedTypeDefs(), settlement
-        )
+        CowAuthWrapper(WRAPPER_NAME, WRAPPER_VERSION, WRAPPER_PARAMS_TYPE_NAME, _paramsTypeDefs(), settlement)
     {}
 
-    /// @dev The struct definitions referenced by `WRAPPER_AND_APP_DATA_STRUCT_DEF`.
-    function _referencedTypeDefs() private pure returns (string[] memory defs) {
+    /// @dev The definitions of `WrapperParams` and of every struct type it references (none).
+    function _paramsTypeDefs() private pure returns (string[] memory defs) {
         defs = new string[](1);
         defs[0] = WRAPPER_PARAMS_STRUCT_DEF;
     }

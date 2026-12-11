@@ -7,12 +7,7 @@ import {IERC1271} from "openzeppelin-contracts/contracts/interfaces/IERC1271.sol
 import {CowAuthLibrary, CowAuthWrapper} from "src/CowAuthWrapper.sol";
 import {CowWrapper, ICowAuthentication, ICowSettlement, ICowWrapper} from "src/CowWrapper.sol";
 import {PreApprovedHashes} from "src/PreApprovedHashes.sol";
-import {
-    BasicAuthWrapper,
-    WRAPPER_AND_APP_DATA_TYPE_HASH,
-    WRAPPER_PARAMS_TYPE_HASH,
-    WrapperParams
-} from "src/examples/BasicAuthWrapper.sol";
+import {BasicAuthWrapper, WRAPPER_PARAMS_TYPE_HASH, WrapperParams} from "src/examples/BasicAuthWrapper.sol";
 import {MockCowAuthentication} from "test/mocks/MockCowProtocol.sol";
 
 // ---------------------------------------------------------------------------
@@ -501,8 +496,13 @@ contract CowAuthWrapperTest is Test {
             abi.encode(WRAPPER_PARAMS_TYPE_HASH, params.target, params.amount, keccak256(bytes(params.label)))
         );
 
-        // orderAppData = hashStruct(WrapperAndAppData) — proper EIP-712 with type hash prefix.
-        orderAppData = keccak256(abi.encodePacked(WRAPPER_AND_APP_DATA_TYPE_HASH, nestedAppData, wrapperParamsHash));
+        // orderAppData = hashStruct(WrapperAndAppData) — proper EIP-712 with type hash prefix. The type hash is
+        // written out independently of the wrapper's constructor, so the end-to-end tests also check its output.
+        // solhint-disable-next-line gas-small-strings
+        bytes32 wrapperAndAppDataTypeHash = keccak256(
+            "WrapperAndAppData(bytes32 nestedAppData,WrapperParams wrapperData)WrapperParams(address target,uint128 amount,string label)"
+        );
+        orderAppData = keccak256(abi.encodePacked(wrapperAndAppDataTypeHash, nestedAppData, wrapperParamsHash));
     }
 
     /// @notice Assembles the on-chain wrapperData:

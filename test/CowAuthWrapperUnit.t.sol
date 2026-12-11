@@ -5,7 +5,7 @@ pragma solidity ^0.8;
 import {Test} from "forge-std/Test.sol";
 import {IERC1271} from "openzeppelin-contracts/contracts/interfaces/IERC1271.sol";
 import {IERC165} from "openzeppelin-contracts/contracts/utils/introspection/IERC165.sol";
-import {CowAuthWrapper, ICowAuthWrapper} from "src/CowAuthWrapper.sol";
+import {CowAuthLibrary, CowAuthWrapper, ICowAuthWrapper} from "src/CowAuthWrapper.sol";
 import {ICowSettlement} from "src/CowWrapper.sol";
 import {PreApprovedHashes} from "src/PreApprovedHashes.sol";
 import {BasicAuthWrapper, WrapperParams} from "src/examples/BasicAuthWrapper.sol";
@@ -16,12 +16,45 @@ import {MockCowAuthentication, MockCowSettlement} from "test/mocks/MockCowProtoc
 ///         `PreApprovedHashes` consume path (currently unused by the auth flow — see the wrapper docs).
 contract CowAuthWrapperUnitTest is Test {
     BasicAuthWrapper internal wrapper;
+    ICowSettlement internal settlement;
 
     function setUp() public {
         MockCowAuthentication auth = new MockCowAuthentication();
-        MockCowSettlement settlement = new MockCowSettlement(address(auth));
-        wrapper = new BasicAuthWrapper(ICowSettlement(address(settlement)));
+        settlement = ICowSettlement(address(new MockCowSettlement(address(auth))));
+        wrapper = new BasicAuthWrapper(settlement);
     }
+
+    // -----------------------------------------------------------------------
+    // Constructor: params type definitions
+    // -----------------------------------------------------------------------
+
+    // solhint-disable gas-small-strings
+
+    /// @notice A params struct referencing another struct: the type hashes must match forge's canonical
+    ///         EIP-712 encoding. The definitions are passed out of order on purpose.
+    function test_constructor_nestedParamsTypes() public {
+        string[] memory defs = new string[](2);
+        defs[0] = "Inner(address x)";
+        defs[1] = "Outer(Inner inner,uint256 y)";
+        ConfigurableAuthWrapper w = new ConfigurableAuthWrapper("Outer", defs, settlement);
+
+        string memory envelope = "WrapperAndAppData(bytes32 nestedAppData,Outer wrapperData)";
+        assertEq(
+            w.WRAPPER_AND_APP_DATA_TYPE_HASH(),
+            vm.eip712HashType(string.concat(envelope, "Outer(Inner inner,uint256 y)Inner(address x)")),
+            "envelope type hash"
+        );
+        assertEq(
+            w.ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH(),
+            vm.eip712HashType(
+                string.concat(
+                    CowAuthLibrary.ORDER_TYPE_STRING, envelope, "Outer(Inner inner,uint256 y)Inner(address x)"
+                )
+            ),
+            "order type hash"
+        );
+    }
+    // solhint-enable gas-small-strings
 
     // -----------------------------------------------------------------------
     // ERC-165
@@ -93,6 +126,31 @@ contract CowAuthWrapperUnitTest is Test {
 
         vm.expectRevert(abi.encodeWithSelector(PreApprovedHashes.HashNotApproved.selector, address(this), hash));
         h.consume(address(this), hash);
+    }
+}
+
+/// @dev An auth wrapper whose params types are chosen at deployment, to test the constructor.
+contract ConfigurableAuthWrapper is CowAuthWrapper {
+    constructor(string memory paramsTypeName, string[] memory paramsTypeDefs, ICowSettlement settlement)
+        CowAuthWrapper("Configurable", "1", paramsTypeName, paramsTypeDefs, settlement)
+    {} // solhint-disable-line no-empty-blocks
+
+    function name() external pure returns (string memory) {
+        return "Configurable";
+    }
+
+    function validateWrapperData(bytes calldata) external pure override {} // solhint-disable-line no-empty-blocks
+
+    function _authedWrap(bytes calldata settleData, bytes calldata, bytes calldata remaining) internal override {
+        _next(settleData, remaining);
+    }
+
+    function _wrapperSigningData(bytes calldata wrapperData) internal pure override returns (bytes memory) {
+        return wrapperData;
+    }
+
+    function _authorizingOwner(bytes calldata, bytes calldata) internal pure override returns (address) {
+        return address(0);
     }
 }
 

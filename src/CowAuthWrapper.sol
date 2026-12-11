@@ -42,6 +42,16 @@ library CowAuthLibrary {
 
     // solhint-enable gas-small-strings
 
+    /// @notice Builds the EIP-712 definition of the `WrapperAndAppData` envelope around a wrapper's params type.
+    /// @dev The envelope's shape is fixed: it must match how `CowAuthWrapper` hashes it, i.e.,
+    ///      `keccak256(typeHash ‖ nestedAppData ‖ hashStruct(params))`.
+    /// @param paramsTypeName The type name of the wrapper's params struct, e.g. `WrapperParams`
+    /// @return The string `WrapperAndAppData(bytes32 nestedAppData,<paramsTypeName> wrapperData)`
+    function wrapperAndAppDataTypeDef(string memory paramsTypeName) internal pure returns (string memory) {
+        // solhint-disable-next-line gas-small-strings
+        return string.concat("WrapperAndAppData(bytes32 nestedAppData,", paramsTypeName, " wrapperData)");
+    }
+
     /// @notice Builds an EIP-712 `encodeType` string: the primary type definition followed by every referenced
     ///         type definition, sorted alphabetically by type name as EIP-712 requires.
     /// @dev Sorts `referencedTypeDefs` in place. Reverts if a definition has no type name, or if two
@@ -173,38 +183,39 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     /// @param domainName The EIP-712 domain `name` of this wrapper, shown to users in their wallet when signing.
     ///        It should identify the concrete wrapper, e.g. `"My Lending Wrapper"`.
     /// @param domainVersion The EIP-712 domain `version` of this wrapper, e.g. `"1"`
-    /// @param wrapperStructDef The FULL EIP-712 definition of the `WrapperAndAppData` struct — i.e.
-    ///        `"WrapperAndAppData(bytes32 nestedAppData,<PrimaryParamsType> <name>)"` — where the concrete
-    ///        wrapper's own params struct is the second field. Example:
-    ///        `"WrapperAndAppData(bytes32 nestedAppData,MetaOrder metaOrder)"`.
-    /// @param referencedTypeDefs The definitions of every struct type referenced by `wrapperStructDef`, directly
-    ///        or not, one per entry and in any order: they are sorted here into EIP-712 canonical order.
-    ///        Example: `["SafeTx(...)", "MetaOrder(...)"]`.
+    /// @param paramsTypeName The EIP-712 type name of the wrapper's params struct, e.g. `"MetaOrder"`. The
+    ///        `WrapperAndAppData` envelope is built from it as
+    ///        `WrapperAndAppData(bytes32 nestedAppData,<paramsTypeName> wrapperData)`.
+    /// @param paramsTypeDefs The definitions of the params struct and of every struct type it references,
+    ///        directly or not, one per entry and in any order: they are sorted here into EIP-712 canonical
+    ///        order. Example: `["SafeTx(...)", "MetaOrder(...)"]`.
     /// @param settlement The CoW settlement contract
     /// @dev Implementations should supply the domain and type definitions from constants. settlement is
     /// supplied by the deployer of the contract.
     constructor(
         string memory domainName,
         string memory domainVersion,
-        string memory wrapperStructDef,
-        string[] memory referencedTypeDefs,
+        string memory paramsTypeName,
+        string[] memory paramsTypeDefs,
         ICowSettlement settlement
     ) CowWrapper(settlement) EIP712(domainName, domainVersion) {
         WRAPPER_DOMAIN_SEPARATOR = _domainSeparatorV4();
 
         SETTLEMENT_DOMAIN_SEPARATOR = SETTLEMENT.domainSeparator();
 
-        // The `Order` type references `WrapperAndAppData` as well as all of its referenced types.
-        uint256 referencedCount = referencedTypeDefs.length;
-        string[] memory orderReferencedTypeDefs = new string[](referencedCount + 1);
-        for (uint256 i = 0; i < referencedCount; ++i) {
-            orderReferencedTypeDefs[i] = referencedTypeDefs[i];
+        string memory wrapperAndAppDataDef = CowAuthLibrary.wrapperAndAppDataTypeDef(paramsTypeName);
+
+        // The `Order` type references `WrapperAndAppData` as well as all of the params types.
+        uint256 paramsTypeCount = paramsTypeDefs.length;
+        string[] memory orderReferencedTypeDefs = new string[](paramsTypeCount + 1);
+        for (uint256 i = 0; i < paramsTypeCount; ++i) {
+            orderReferencedTypeDefs[i] = paramsTypeDefs[i];
         }
-        orderReferencedTypeDefs[referencedCount] = wrapperStructDef;
+        orderReferencedTypeDefs[paramsTypeCount] = wrapperAndAppDataDef;
 
         ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH =
             keccak256(CowAuthLibrary.encodeType(CowAuthLibrary.ORDER_TYPE_STRING, orderReferencedTypeDefs));
-        WRAPPER_AND_APP_DATA_TYPE_HASH = keccak256(CowAuthLibrary.encodeType(wrapperStructDef, referencedTypeDefs));
+        WRAPPER_AND_APP_DATA_TYPE_HASH = keccak256(CowAuthLibrary.encodeType(wrapperAndAppDataDef, paramsTypeDefs));
     }
 
     /// @inheritdoc IERC165
