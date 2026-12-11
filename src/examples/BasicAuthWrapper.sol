@@ -69,7 +69,7 @@ contract BasicAuthWrapper is CowAuthWrapper {
     /// @notice Returns the EIP-712 encoded `WrapperParams`, whose keccak256 is `hashStruct(WrapperParams)`.
     /// @param wrapperData The raw `abi.encode(WrapperParams)` params
     function _wrapperSigningData(bytes calldata wrapperData) internal pure override returns (bytes memory) {
-        WrapperParams memory params = abi.decode(wrapperData, (WrapperParams));
+        WrapperParams memory params = _decodeParams(wrapperData);
 
         // Everything is re-encoded verbatim except `params.label`, which is a dynamic length string we should keccak instead.
         return abi.encode(WRAPPER_PARAMS_TYPE_HASH, params.target, params.amount, keccak256(bytes(params.label)));
@@ -84,7 +84,7 @@ contract BasicAuthWrapper is CowAuthWrapper {
         internal
         override
     {
-        WrapperParams memory params = abi.decode(wrapperData, (WrapperParams));
+        WrapperParams memory params = _decodeParams(wrapperData);
 
         // In a real wrapper execution logic would end up here
         emit AuthedData(params.amount, string(abi.encodePacked("Trusted data! ", params.label)));
@@ -95,7 +95,7 @@ contract BasicAuthWrapper is CowAuthWrapper {
     /// @inheritdoc CowAuthWrapper
     /// @notice Returns `WrapperParams.target`, the account that must authorize the order.
     function _authorizingOwner(bytes calldata, bytes calldata wrapperParams) internal pure override returns (address) {
-        return abi.decode(wrapperParams, (WrapperParams)).target;
+        return _decodeParams(wrapperParams).target;
     }
 
     /// @notice Required function from CowWrapper interface. A view function for off-chain systems to quickly
@@ -104,6 +104,13 @@ contract BasicAuthWrapper is CowAuthWrapper {
     function validateWrapperData(bytes calldata data) external pure override {
         // solhint-disable-next-line gas-strict-inequalities
         require(data.length >= 32 + 384 + 65, InvalidWrapperData(data));
-        abi.decode(data[32 + 384 + 65:], (WrapperParams));
+        _decodeParams(data[32 + 384 + 65:]);
+    }
+
+    /// @notice Decodes the raw wrapper params.
+    /// @param wrapperParams The parameters, encoded as they are passed to the wrapper. 
+    /// @return The decoded params
+    function _decodeParams(bytes calldata wrapperParams) private pure returns (WrapperParams memory) {
+        return abi.decode(wrapperParams, (WrapperParams));
     }
 }
