@@ -5,19 +5,22 @@ pragma solidity ^0.8;
 import {CowWrapper, ICowSettlement} from "./CowWrapper.sol";
 import {PreApprovedHashes} from "./PreApprovedHashes.sol";
 import {IERC1271} from "openzeppelin-contracts/contracts/interfaces/IERC1271.sol";
+import {IERC5267} from "openzeppelin-contracts/contracts/interfaces/IERC5267.sol";
 import {ECDSA} from "openzeppelin-contracts/contracts/utils/cryptography/ECDSA.sol";
+import {EIP712} from "openzeppelin-contracts/contracts/utils/cryptography/EIP712.sol";
 import {IERC165} from "openzeppelin-contracts/contracts/utils/introspection/IERC165.sol";
 
 /// @title CoW Auth Wrapper Library
 /// @author CoW Foundation
 /// @notice EIP-712 helpers shared by auth wrappers
 library CowAuthLibrary {
+    /// @dev An EIP-712 type definition has no type name, i.e. it does not contain `Name(` with a non-empty `Name`.
+    error InvalidTypeDefinition(string typeDef);
+    /// @dev Two referenced EIP-712 type definitions share the same type name.
+    error DuplicateTypeName(string typeDef);
+
     // EIP-712 type strings are inherently longer than 32 bytes.
     // solhint-disable gas-small-strings
-    /// @dev The EIP-712 type hash for the domain separator used in the CoW settlement contract. We intentionally hardcode this here to prevent an unnecessary external call at wrapper deployment time.
-    /// Tests are used to verify it matches up with the expected value from production.
-    bytes32 internal constant DOMAIN_TYPE_HASH =
-        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
 
     /// @dev The two-part commitment an auth-wrapped order carries. `hashStruct(WrapperAndAppData)` is the
     ///      `orderAppData`
@@ -39,21 +42,85 @@ library CowAuthLibrary {
 
     // solhint-enable gas-small-strings
 
-    /// @notice Compute the EIP-712 domain separator for the CowAuthWrapper contract
-    /// @param creationAddress The address of the CowAuthWrapper contract
-    /// @return domainSeparator The computed domain separator
-    function computeDomainSeparator(address creationAddress) internal view returns (bytes32 domainSeparator) {
-        // forge-lint: disable-next-line(asm-keccak256)
-        domainSeparator = keccak256(
-            abi.encode(DOMAIN_TYPE_HASH, keccak256("CowAuthWrapper"), keccak256("1"), block.chainid, creationAddress)
-        );
+    /// @notice Builds an EIP-712 `encodeType` string: the primary type definition followed by every referenced
+    ///         type definition, sorted alphabetically by type name as EIP-712 requires.
+    /// @dev Sorts `referencedTypeDefs` in place. Reverts if a definition has no type name, or if two
+    ///      referenced definitions share a type name.
+    ///      See <https://eips.ethereum.org/EIPS/eip-712#definition-of-encodetype>.
+    /// @param primaryTypeDef The definition of the primary type, e.g. `Order(...)`
+    /// @param referencedTypeDefs The definitions of all types referenced (directly or not) by the primary type,
+    ///        in any order
+    /// @return encoded The canonical EIP-712 type encoding, whose keccak256 is the primary type's type hash
+    function encodeType(string memory primaryTypeDef, string[] memory referencedTypeDefs)
+        internal
+        pure
+        returns (bytes memory encoded)
+    {
+        uint256 count = referencedTypeDefs.length;
+        bytes[] memory names = new bytes[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            names[i] = typeName(referencedTypeDefs[i]);
+        }
+
+        // Insertion sort by type name: the list is short and this only runs at deployment.
+        for (uint256 i = 1; i < count; ++i) {
+            bytes memory currentName = names[i];
+            string memory currentDef = referencedTypeDefs[i];
+            uint256 j = i;
+            while (j > 0 && _lessThan(currentName, names[j - 1])) {
+                names[j] = names[j - 1];
+                referencedTypeDefs[j] = referencedTypeDefs[j - 1];
+                --j;
+            }
+            names[j] = currentName;
+            referencedTypeDefs[j] = currentDef;
+        }
+
+        encoded = bytes(primaryTypeDef);
+        for (uint256 i = 0; i < count; ++i) {
+            // Deployment-time validation of constant type definitions.
+            // forge-lint: disable-next-line(require-revert-in-loop)
+            require(i == 0 || _lessThan(names[i - 1], names[i]), DuplicateTypeName(referencedTypeDefs[i]));
+            encoded = bytes.concat(encoded, bytes(referencedTypeDefs[i]));
+        }
+    }
+
+    /// @notice Extracts the type name from an EIP-712 type definition, i.e. everything before the first `(`.
+    /// @param typeDef An EIP-712 type definition, e.g. `Mail(address to,string contents)`
+    /// @return name The type name, e.g. `Mail`
+    function typeName(string memory typeDef) internal pure returns (bytes memory name) {
+        bytes memory def = bytes(typeDef);
+        uint256 length = 0;
+        while (length < def.length && def[length] != "(") {
+            ++length;
+        }
+        // Deployment-time validation of constant type definitions.
+        // forge-lint: disable-next-line(require-revert-in-loop)
+        require(length != 0 && length != def.length, InvalidTypeDefinition(typeDef));
+
+        name = new bytes(length);
+        for (uint256 i = 0; i < length; ++i) {
+            name[i] = def[i];
+        }
+    }
+
+    /// @dev Strict byte-wise lexicographic comparison, matching how EIP-712 tooling sorts ASCII type names.
+    function _lessThan(bytes memory a, bytes memory b) private pure returns (bool) {
+        uint256 minLength = a.length < b.length ? a.length : b.length;
+        for (uint256 i = 0; i < minLength; ++i) {
+            if (a[i] != b[i]) {
+                return a[i] < b[i];
+            }
+        }
+        return a.length < b.length;
     }
 }
 
 /// @title CoW Auth Wrapper Interface
 /// @author CoW Foundation
-/// @notice EIP-712 hashes and app-data helpers for CowAuthWrapper orders
-interface ICowAuthWrapper is IERC1271 {
+/// @notice EIP-712 hashes and app-data helpers for CowAuthWrapper orders. The wrapper's EIP-712 domain name and
+///         version can be read through EIP-5267 `eip712Domain()`.
+interface ICowAuthWrapper is IERC1271, IERC5267 {
     /// @notice The EIP-712 domain separator of this wrapper, used for the wrapper order digest
     function WRAPPER_DOMAIN_SEPARATOR() external view returns (bytes32);
 
@@ -77,7 +144,7 @@ interface ICowAuthWrapper is IERC1271 {
 /// @author CoW Foundation
 /// @notice Abstract wrapper that binds its wrapper data into the order's `appData` and only lets the
 ///         settlement fill an order the authorizing owner signed or pre-approved for this wrapper.
-abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, IERC1271, IERC165 {
+abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1271, IERC165 {
     error Unauthorized(address);
     /// @dev The order's on-chain `appData` field does not match the WrapperAndAppData envelope derived from
     ///      the (trusted) wrapperData — the solver's params are not the ones the user signed over.
@@ -103,29 +170,41 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, IERC1271, IER
     bytes32 public immutable WRAPPER_AND_APP_DATA_TYPE_HASH;
 
     /// @notice Builds the EIP-712 domain separators and type hashes for this wrapper
+    /// @param domainName The EIP-712 domain `name` of this wrapper, shown to users in their wallet when signing.
+    ///        It should identify the concrete wrapper, e.g. `"My Lending Wrapper"`.
+    /// @param domainVersion The EIP-712 domain `version` of this wrapper, e.g. `"1"`
     /// @param wrapperStructDef The FULL EIP-712 definition of the `WrapperAndAppData` struct — i.e.
     ///        `"WrapperAndAppData(bytes32 nestedAppData,<PrimaryParamsType> <name>)"` — where the concrete
     ///        wrapper's own params struct is the second field. Example:
     ///        `"WrapperAndAppData(bytes32 nestedAppData,MetaOrder metaOrder)"`.
-    /// @param referencedTypeDefs The concrete wrapper's referenced struct definitions, concatenated in EIP-712
-    ///        CANONICAL (alphabetical-by-type-name) order and each sorting BEFORE "WrapperAndAppData". Example:
-    ///        `"MetaOrder(...)SafeTx(...)"`.
+    /// @param referencedTypeDefs The definitions of every struct type referenced by `wrapperStructDef`, directly
+    ///        or not, one per entry and in any order: they are sorted here into EIP-712 canonical order.
+    ///        Example: `["SafeTx(...)", "MetaOrder(...)"]`.
     /// @param settlement The CoW settlement contract
-    /// @dev Implementations should supply wrapperStructDef and referencedTypeDefs from a constant. settlement is
+    /// @dev Implementations should supply the domain and type definitions from constants. settlement is
     /// supplied by the deployer of the contract.
-    constructor(string memory wrapperStructDef, string memory referencedTypeDefs, ICowSettlement settlement)
-        CowWrapper(settlement)
-    {
-        WRAPPER_DOMAIN_SEPARATOR = CowAuthLibrary.computeDomainSeparator(address(this));
+    constructor(
+        string memory domainName,
+        string memory domainVersion,
+        string memory wrapperStructDef,
+        string[] memory referencedTypeDefs,
+        ICowSettlement settlement
+    ) CowWrapper(settlement) EIP712(domainName, domainVersion) {
+        WRAPPER_DOMAIN_SEPARATOR = _domainSeparatorV4();
 
         SETTLEMENT_DOMAIN_SEPARATOR = SETTLEMENT.domainSeparator();
 
-        // forge-lint: disable-start(encode-packed-collision)
-        ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH =
-            keccak256(abi.encodePacked(CowAuthLibrary.ORDER_TYPE_STRING, referencedTypeDefs, wrapperStructDef));
+        // The `Order` type references `WrapperAndAppData` as well as all of its referenced types.
+        uint256 referencedCount = referencedTypeDefs.length;
+        string[] memory orderReferencedTypeDefs = new string[](referencedCount + 1);
+        for (uint256 i = 0; i < referencedCount; ++i) {
+            orderReferencedTypeDefs[i] = referencedTypeDefs[i];
+        }
+        orderReferencedTypeDefs[referencedCount] = wrapperStructDef;
 
-        WRAPPER_AND_APP_DATA_TYPE_HASH = keccak256(abi.encodePacked(wrapperStructDef, referencedTypeDefs));
-        // forge-lint: disable-end(encode-packed-collision)
+        ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH =
+            keccak256(CowAuthLibrary.encodeType(CowAuthLibrary.ORDER_TYPE_STRING, orderReferencedTypeDefs));
+        WRAPPER_AND_APP_DATA_TYPE_HASH = keccak256(CowAuthLibrary.encodeType(wrapperStructDef, referencedTypeDefs));
     }
 
     /// @inheritdoc IERC165
@@ -204,6 +283,10 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, IERC1271, IER
             } else {
                 address signer = ECDSA.recoverCalldata(wrapperOrderDigest, signature);
                 require(signer == owner, Unauthorized(signer));
+                // The owner can revoke a signed order with `setPreApprovedHash(wrapperOrderDigest, false)`.
+                require(
+                    preApprovedHashes[owner][wrapperOrderDigest] != CONSUMED, AlreadyConsumed(owner, wrapperOrderDigest)
+                );
             }
         }
 

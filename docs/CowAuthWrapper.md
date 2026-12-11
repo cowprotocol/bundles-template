@@ -48,8 +48,9 @@ The general flow is:
      domain separator, and an `Order` type whose `appData` field is expanded into the
      `WrapperAndAppData` struct).
    - It checks the user's authorization over the wrapper digest, from the account returned by
-     `_authorizingOwner`. A 65-byte ECDSA signature `[r ‖ s ‖ v]` must recover to that account. If
-     `v == 0`, the account must instead have pre-approved the digest with `setPreApprovedHash`.
+     `_authorizingOwner`. A 65-byte ECDSA signature `[r ‖ s ‖ v]` must recover to that account, and the
+     account must not have revoked the digest. If `v == 0`, the account must instead have pre-approved
+     the digest with `setPreApprovedHash`.
    - It records the order in transient storage, keyed by the settlement digest, and reads the order's
      current `filledAmount`.
 3. `_wrap` calls your `_authedWrap(settleData, wrapperParams, remainingWrapperData)`. This is where the
@@ -72,9 +73,11 @@ The wrapper's own `wrapperData` has this layout:
 | `[481:]`    | The wrapper-specific params, in whatever encoding the concrete wrapper chooses                                      |
 
 Because the wrapper digest uses a distinct domain separator, a signature for an auth-wrapped order can't
-be replayed as a plain CoW order, and vice versa. Because the type hashes are built in EIP-712 canonical
-order, a standard wallet's `eth_signTypedData_v4` produces exactly the wrapper digest, and the user sees
-the wrapper params in the signing prompt rather than an opaque hash.
+be replayed as a plain CoW order, and vice versa. The domain's `name` and `version` are chosen by the
+concrete wrapper (readable through EIP-5267 `eip712Domain()`), so the user's wallet shows which wrapper they
+are signing for. Because the type hashes are built in EIP-712 canonical order (referenced types sorted
+alphabetically by name), a standard wallet's `eth_signTypedData_v4` produces exactly the wrapper digest,
+and the user sees the wrapper params in the signing prompt rather than an opaque hash.
 
 Backends can detect an auth wrapper with
 `IERC165(wrapper).supportsInterface(type(ICowAuthWrapper).interfaceId)`, then use the
@@ -111,10 +114,14 @@ code whenever possible they are named `nestedAppDataHash` or `orderAppDataHash`.
 
 Inherit from `CowAuthWrapper` and provide:
 
-- **Constructor arguments**: `wrapperStructDef`, the full EIP-712 definition of the envelope with your
-  params struct as its second field (e.g. `WrapperAndAppData(bytes32 nestedAppData,WrapperParams wrapperData)`),
-  and `referencedTypeDefs`, your struct definitions concatenated in EIP-712 canonical (alphabetical)
-  order. Every referenced type name must sort before `WrapperAndAppData`.
+- **Constructor arguments**:
+  - `domainName` and `domainVersion`: your wrapper's EIP-712 domain, shown to users when signing (e.g.
+    the same value as `name()`, and `"1"`).
+  - `wrapperStructDef`: the full EIP-712 definition of the envelope with your params struct as its second
+    field (e.g. `WrapperAndAppData(bytes32 nestedAppData,WrapperParams wrapperData)`).
+  - `referencedTypeDefs`: an array with one entry per struct type that the envelope references, directly
+    or not (e.g. `["WrapperParams(address target,uint128 amount,string label)"]`). They can be in any order:
+    the constructor sorts them into EIP-712 canonical order. It reverts if two of them share a name.
 - **`_authorizingOwner(orderData, params)`**: the account whose signature or pre-approval should be signing the
   order. It's OK for this value to be supplied as part of the signed `wrapperData`.
 - **`_authedWrap(settleData, params, remaining)`**: your logic. It must call `_next(settleData, remaining)`.
@@ -126,13 +133,46 @@ Inherit from `CowAuthWrapper` and provide:
   e.g. a smart account that forwards `isValidSignature` to the wrapper. This is the contract that the Settlement
   will call to validate the EIP-1271.
 
+## Funding the order
+
+The settlement pulls the sell tokens from the order owner, and the order owner is a contract (by default the
+wrapper itself), not the user. So the user's funds have to reach that contract somehow. There are two main ways
+to do this.
+
+### 1. The wrapper pulls the user's funds
+
+The user approves the wrapper for the sell token. In `_authedWrap`, the wrapper transfers the user's funds to
+itself (with the authorized params, e.g. the user's address and the amount), and it is the order owner, so the
+settlement pulls them from the wrapper.
+
+- **Benefits**: simple. Nothing extra to deploy, and the user needs only one approval, as with a plain CoW order.
+  It also costs the least gas: one transfer into the wrapper and no extra contract calls.
+- **Drawbacks**: in practice, only fill-or-kill sell orders work. The wrapper must pull the funds *before*
+  settling, without knowing how much the settlement will use:
+  - **Buy orders** sell an amount that is only known once settled. The wrapper has to pull the order's full
+    `sellAmount` and then send back what wasn't used, which costs extra and adds code.
+  - **Partially fillable orders** settle over several transactions, each with an unknown fill. Each fill needs
+    its own pull and refund, and the wrapper has to track how much of each order it has already funded.
+
+### 2. A proxy contract holds the user's funds
+
+A contract is deployed for the user (e.g. a minimal proxy at a deterministic address) to hold their funds. The
+proxy is the order owner: it approves the CoW vault relayer, and it implements `isValidSignature` by forwarding
+the call to the wrapper. The wrapper overrides `_settlementOrderOwner` to return the proxy.
+
+- **Benefits**: buy orders and partially fillable orders work. The funds sit in the proxy, so the settlement
+  pulls exactly the amount each fill needs, with nothing to refund and nothing to track across fills.
+- **Drawbacks**: more complex, and more gas. The proxy has to be deployed (once per user), the user has to
+  move funds into it, and each signature check costs an extra call from the proxy to the wrapper.
+
 ## Things to keep in mind
 
 - **Partially fillable orders re-run your logic.** The authorization isn't consumed on use. A
   fill-or-kill order can only be settled once (the settlement rejects refills), but each fill of a
   partially fillable order runs `_authedWrap` again with the same params. Design for that, or require
   fill-or-kill orders.
-- **Pre-approvals are revoked permanently.** `setPreApprovedHash(hash, false)` marks the hash as
-  consumed, and it can never be approved again, even by the owner.
+- **Orders can be revoked, permanently.** `setPreApprovedHash(wrapperOrderDigest, false)` marks the digest
+  as consumed. This cancels the order whether it was pre-approved or ECDSA-signed, and it can never be
+  approved again, even by the owner.
 - **`settleData` is still unverified**. While the order digest supplied by the settlement program in
   `isValidSignature` is checked, the settle data itself is not.

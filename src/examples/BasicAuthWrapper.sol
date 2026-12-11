@@ -31,6 +31,11 @@ bytes32 constant WRAPPER_AND_APP_DATA_TYPE_HASH = keccak256(
 
 // solhint-enable gas-small-strings
 
+// Human readable name of this wrapper, used both as `name()` and as the EIP-712 domain name users see when signing.
+string constant WRAPPER_NAME = "Basic Auth Demo Wrapper";
+// EIP-712 domain version of this wrapper.
+string constant WRAPPER_VERSION = "1";
+
 /// @title Basic Auth Wrapper
 /// @author CoW Foundation
 /// @notice Example auth wrapper: emits the data in WrapperParams
@@ -43,13 +48,21 @@ contract BasicAuthWrapper is CowAuthWrapper {
     /// @notice Constructs a new BasicAuthWrapper
     /// @param settlement The CoW settlement contract
     constructor(ICowSettlement settlement)
-        CowAuthWrapper(WRAPPER_AND_APP_DATA_STRUCT_DEF, WRAPPER_PARAMS_STRUCT_DEF, settlement)
+        CowAuthWrapper(
+            WRAPPER_NAME, WRAPPER_VERSION, WRAPPER_AND_APP_DATA_STRUCT_DEF, _referencedTypeDefs(), settlement
+        )
     {}
+
+    /// @dev The struct definitions referenced by `WRAPPER_AND_APP_DATA_STRUCT_DEF`.
+    function _referencedTypeDefs() private pure returns (string[] memory defs) {
+        defs = new string[](1);
+        defs[0] = WRAPPER_PARAMS_STRUCT_DEF;
+    }
 
     /// @notice A human readable label for this wrapper
     /// @return The wrapper name
     function name() external pure returns (string memory) {
-        return "Basic Auth Demo Wrapper";
+        return WRAPPER_NAME;
     }
 
     /// @inheritdoc CowAuthWrapper

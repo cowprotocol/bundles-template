@@ -6,6 +6,7 @@ import {Test} from "forge-std/Test.sol";
 import {IERC1271} from "openzeppelin-contracts/contracts/interfaces/IERC1271.sol";
 import {CowAuthLibrary, CowAuthWrapper} from "src/CowAuthWrapper.sol";
 import {CowWrapper, ICowAuthentication, ICowSettlement, ICowWrapper} from "src/CowWrapper.sol";
+import {PreApprovedHashes} from "src/PreApprovedHashes.sol";
 import {
     BasicAuthWrapper,
     WRAPPER_AND_APP_DATA_TYPE_HASH,
@@ -124,9 +125,64 @@ contract CowAuthWrapperTest is Test {
         );
     }
 
-    function test_wrapperDomainSeparator_derivedFromWrapperAddress() public view {
-        bytes32 expected = CowAuthLibrary.computeDomainSeparator(address(wrapper));
+    function test_wrapperDomainSeparator_derivedFromWrapperNameAndAddress() public view {
+        // solhint-disable gas-small-strings
+        bytes32 expected = keccak256(
+            abi.encode(
+                keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                keccak256("Basic Auth Demo Wrapper"),
+                keccak256("1"),
+                block.chainid,
+                address(wrapper)
+            )
+        );
+        // solhint-enable gas-small-strings
         assertEq(wrapper.WRAPPER_DOMAIN_SEPARATOR(), expected, "wrapper domain sep mismatch");
+    }
+
+    /// @notice EIP-5267 exposes the implementation-chosen domain name and version.
+    function test_eip712Domain_exposesWrapperNameAndVersion() public view {
+        (, string memory name, string memory version, uint256 chainId, address verifyingContract,,) =
+            wrapper.eip712Domain();
+        assertEq(name, "Basic Auth Demo Wrapper", "domain name");
+        assertEq(version, "1", "domain version");
+        assertEq(chainId, block.chainid, "chain id");
+        assertEq(verifyingContract, address(wrapper), "verifying contract");
+    }
+
+    /// @notice The type hashes must match the canonical EIP-712 encoding (referenced types sorted by name), as
+    ///         computed independently by forge. The definitions are passed out of order on purpose.
+    function test_typeHashes_matchCanonicalEip712() public view {
+        // solhint-disable gas-small-strings
+        string memory params = "WrapperParams(address target,uint128 amount,string label)";
+        string memory envelope = "WrapperAndAppData(bytes32 nestedAppData,WrapperParams wrapperData)";
+        // solhint-enable gas-small-strings
+        assertEq(
+            wrapper.ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH(),
+            vm.eip712HashType(string.concat(CowAuthLibrary.ORDER_TYPE_STRING, params, envelope)),
+            "order type hash"
+        );
+        assertEq(
+            wrapper.WRAPPER_AND_APP_DATA_TYPE_HASH(),
+            vm.eip712HashType(string.concat(envelope, params)),
+            "envelope type hash"
+        );
+    }
+
+    /// @notice The digest a wallet computes for `eth_signTypedData_v4` on the full nested order must be the
+    ///         wrapper order digest the contract verifies.
+    function test_wrapperOrderDigest_matchesWalletTypedData() public view {
+        WrapperParams memory params = WrapperParams({target: owner, amount: 42_000e18, label: "my-wrapper-label"});
+        bytes32 nestedAppData = keccak256("wallet-app-data");
+        (, bytes32 orderAppData) = _appDataHashes(nestedAppData, params);
+        uint32 validTo = 1_700_000_000;
+        bytes memory orderData =
+            _buildEncodeData(owner, address(0xBEEF), address(0xCAFE), 1 ether, 2000e6, validTo, orderAppData, 0);
+        bytes32 expected = _orderDigest(
+            wrapper.WRAPPER_DOMAIN_SEPARATOR(), wrapper.ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH(), orderData
+        );
+
+        assertEq(vm.eip712HashTypedData(_walletTypedDataJson(nestedAppData, params, validTo)), expected);
     }
 
     /// @notice The on-chain `computeOrderAppData` getter (used by the orderbook to validate a wrapper
@@ -141,14 +197,6 @@ contract CowAuthWrapperTest is Test {
             orderAppData,
             "getter must match envelope hash"
         );
-    }
-
-    function test_domainTypeHash_matchesSpec() public pure {
-        // solhint-disable gas-small-strings
-        bytes32 expected =
-            keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
-        // solhint-enable gas-small-strings
-        assertEq(CowAuthLibrary.DOMAIN_TYPE_HASH, expected, "DOMAIN_TYPE_HASH mismatch");
     }
 
     // -----------------------------------------------------------------------
@@ -325,6 +373,24 @@ contract CowAuthWrapperTest is Test {
         wrapper.wrappedSettle(_emptySettleData(), _chained(wrapperData));
     }
 
+    /// @dev An owner can revoke an order they signed by marking its wrapper digest as consumed.
+    function test_wrappedSettle_revertsIfSignedOrderRevoked() public {
+        WrapperParams memory params = WrapperParams({target: owner, amount: 1, label: "x"});
+        bytes32 nestedAppData = keccak256("revoked");
+        (bytes memory orderData, bytes32 sDigest, bytes32 wDigest, uint32 validTo) =
+            _prepareOrder(nestedAppData, params);
+
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(ownerKey, wDigest);
+        mockSettlement.setCallback(address(wrapper), sDigest, hex"", validTo);
+        bytes memory wrapperData = _buildWrapperData(nestedAppData, orderData, abi.encodePacked(r, s, v), params);
+
+        vm.prank(owner);
+        wrapper.setPreApprovedHash(wDigest, false);
+
+        vm.expectRevert(abi.encodeWithSelector(PreApprovedHashes.AlreadyConsumed.selector, owner, wDigest));
+        wrapper.wrappedSettle(_emptySettleData(), _chained(wrapperData));
+    }
+
     /// @dev An order taking the pre-approved path (v = 0) whose hash was never approved is rejected in `_wrap`.
     function test_wrappedSettle_revertsIfPreApprovalMissing() public {
         WrapperParams memory params = WrapperParams({target: owner, amount: 1, label: "x"});
@@ -483,6 +549,59 @@ contract CowAuthWrapperTest is Test {
     {
         bytes32 structHash = keccak256(abi.encodePacked(typeHash, orderData));
         return keccak256(abi.encodePacked("\x19\x01", domainSeparator, structHash));
+    }
+
+    /// @dev The `eth_signTypedData_v4` payload a wallet would sign for an order built by `_buildEncodeData`.
+    function _walletTypedDataJson(bytes32 nestedAppData, WrapperParams memory params, uint32 validTo)
+        internal
+        view
+        returns (string memory)
+    {
+        // solhint-disable gas-small-strings, quotes
+        string memory types = string.concat(
+            '{"EIP712Domain":[{"name":"name","type":"string"},{"name":"version","type":"string"},',
+            '{"name":"chainId","type":"uint256"},{"name":"verifyingContract","type":"address"}],',
+            '"Order":[{"name":"sellToken","type":"address"},{"name":"buyToken","type":"address"},',
+            '{"name":"receiver","type":"address"},{"name":"sellAmount","type":"uint256"},',
+            '{"name":"buyAmount","type":"uint256"},{"name":"validTo","type":"uint32"},',
+            '{"name":"wrapperAndAppData","type":"WrapperAndAppData"},{"name":"feeAmount","type":"uint256"},',
+            '{"name":"kind","type":"string"},{"name":"partiallyFillable","type":"bool"},',
+            '{"name":"sellTokenBalance","type":"string"},{"name":"buyTokenBalance","type":"string"}],',
+            '"WrapperAndAppData":[{"name":"nestedAppData","type":"bytes32"},',
+            '{"name":"wrapperData","type":"WrapperParams"}],',
+            '"WrapperParams":[{"name":"target","type":"address"},{"name":"amount","type":"uint128"},',
+            '{"name":"label","type":"string"}]}'
+        );
+        string memory domain = string.concat(
+            '{"name":"Basic Auth Demo Wrapper","version":"1","chainId":',
+            vm.toString(block.chainid),
+            ',"verifyingContract":"',
+            vm.toString(address(wrapper)),
+            '"}'
+        );
+        string memory message = string.concat(
+            '{"sellToken":"',
+            vm.toString(owner),
+            '","buyToken":"',
+            vm.toString(address(0xBEEF)),
+            '","receiver":"',
+            vm.toString(address(0xCAFE)),
+            '","sellAmount":"1000000000000000000","buyAmount":"2000000000","validTo":',
+            vm.toString(validTo),
+            ',"wrapperAndAppData":{"nestedAppData":"',
+            vm.toString(nestedAppData),
+            '","wrapperData":{"target":"',
+            vm.toString(params.target),
+            '","amount":"',
+            vm.toString(params.amount),
+            '","label":"',
+            params.label,
+            '"}},"feeAmount":"0","kind":"sell","partiallyFillable":false,',
+            '"sellTokenBalance":"erc20","buyTokenBalance":"erc20"}'
+        );
+        return
+            string.concat('{"types":', types, ',"primaryType":"Order","domain":', domain, ',"message":', message, "}");
+        // solhint-enable gas-small-strings, quotes
     }
 
     function _emptyInteractions() internal pure returns (ICowSettlement.Interaction[][3] memory) {} // solhint-disable-line no-empty-blocks
