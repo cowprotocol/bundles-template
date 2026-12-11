@@ -42,6 +42,29 @@ library CowAuthLibrary {
 
     // solhint-enable gas-small-strings
 
+    // Layout of an auth wrapper's `wrapperData`:
+    //
+    //   0               32                          416              481
+    //   ┌───────────────┬───────────────────────────┬────────────────┬─────────────────────┐
+    //   │ nestedAppData │ orderData                 │ signature      │ wrapperParams       │
+    //   │ bytes32       │ CoW order, 12 × 32 bytes, │ r ‖ s ‖ v      │ any encoding chosen │
+    //   │               │ EIP-712 encoded           │ (v == 0: use a │ by the concrete     │
+    //   │               │                           │ pre-approval)  │ wrapper             │
+    //   └───────────────┴───────────────────────────┴────────────────┴─────────────────────┘
+
+    /// @dev Length of `nestedAppData`, the ordinary CoW app-data hash.
+    uint256 internal constant NESTED_APP_DATA_LENGTH = 32;
+    /// @dev Length of `orderData`, the EIP-712 encoded CoW order: 12 fields of 32 bytes each.
+    uint256 internal constant ORDER_DATA_LENGTH = 12 * 32;
+    /// @dev Length of `signature`, the owner's authorization `r(32) ‖ s(32) ‖ v(1)`.
+    uint256 internal constant SIGNATURE_LENGTH = 65;
+    /// @dev Offset of `orderData` in the wrapper data.
+    uint256 internal constant ORDER_DATA_OFFSET = NESTED_APP_DATA_LENGTH;
+    /// @dev Offset of `signature` in the wrapper data: `ORDER_DATA_OFFSET + ORDER_DATA_LENGTH`.
+    uint256 internal constant SIGNATURE_OFFSET = 416;
+    /// @dev Offset of the wrapper-specific params in the wrapper data: `SIGNATURE_OFFSET + SIGNATURE_LENGTH`.
+    uint256 internal constant WRAPPER_PARAMS_OFFSET = 481;
+
     /// @notice Builds an EIP-712 `encodeType` string: the primary type definition followed by every referenced
     ///         type definition, sorted alphabetically by type name as EIP-712 requires.
     /// @dev Sorts `referencedTypeDefs` in place. Reverts if a definition has no type name, or if two
@@ -227,15 +250,19 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
         override
     {
         // solhint-disable-next-line gas-strict-inequalities
-        require(wrapperData.length >= 32 + 384 + 65, InvalidWrapperData(wrapperData));
+        require(wrapperData.length >= CowAuthLibrary.WRAPPER_PARAMS_OFFSET, InvalidWrapperData(wrapperData));
 
         // Unpack
-        bytes calldata signature = wrapperData[32 + 384:32 + 384 + 65];
-        bytes calldata wrapperParams = wrapperData[32 + 384 + 65:];
+        bytes calldata signature = wrapperData[CowAuthLibrary.SIGNATURE_OFFSET:CowAuthLibrary.WRAPPER_PARAMS_OFFSET];
+        bytes calldata wrapperParams = wrapperData[CowAuthLibrary.WRAPPER_PARAMS_OFFSET:];
 
         // Perform the validations
-        (bytes memory orderUid, uint256 filledBefore, bytes32 settlementOrderDigest) =
-            _commitOrder(wrapperData[32:32 + 384], wrapperParams, bytes32(wrapperData[:32]), signature);
+        (bytes memory orderUid, uint256 filledBefore, bytes32 settlementOrderDigest) = _commitOrder(
+            wrapperData[CowAuthLibrary.ORDER_DATA_OFFSET:CowAuthLibrary.SIGNATURE_OFFSET],
+            wrapperParams,
+            bytes32(wrapperData[:CowAuthLibrary.NESTED_APP_DATA_LENGTH]),
+            signature
+        );
 
         // Execute this wrapper's payload operation and continue the chain
         _authedWrap(settleData, wrapperParams, remainingWrapperData);

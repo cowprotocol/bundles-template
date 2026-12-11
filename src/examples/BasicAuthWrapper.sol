@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 pragma solidity ^0.8;
 
-import {CowAuthWrapper} from "../CowAuthWrapper.sol";
+import {CowAuthLibrary, CowAuthWrapper} from "../CowAuthWrapper.sol";
 import {ICowSettlement} from "../CowWrapper.sol";
 
 struct WrapperParams {
@@ -103,7 +103,7 @@ contract BasicAuthWrapper is CowAuthWrapper {
     /// @param data The wrapper data to validate; reverts with `InvalidWrapperData` if it is malformed
     function validateWrapperData(bytes calldata data) external pure override {
         // solhint-disable-next-line gas-strict-inequalities
-        require(data.length >= 32 + 384 + 65, InvalidWrapperData(data));
-        abi.decode(data[32 + 384 + 65:], (WrapperParams));
+        require(data.length >= CowAuthLibrary.WRAPPER_PARAMS_OFFSET, InvalidWrapperData(data));
+        abi.decode(data[CowAuthLibrary.WRAPPER_PARAMS_OFFSET:], (WrapperParams));
     }
 }

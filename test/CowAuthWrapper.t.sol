@@ -233,7 +233,7 @@ contract CowAuthWrapperTest is Test {
         uint32 validTo = uint32(block.timestamp + 1 hours);
         bytes memory orderData =
             _buildEncodeData(owner, address(0xBEEF), address(0xCAFE), 1 ether, 2000e6, validTo, orderAppData, 0);
-        assertEq(orderData.length, 384);
+        assertEq(orderData.length, CowAuthLibrary.ORDER_DATA_LENGTH);
 
         bytes32 settlementOrderDigest =
             _orderDigest(wrapper.SETTLEMENT_DOMAIN_SEPARATOR(), CowAuthLibrary.ORDER_TYPE_HASH, orderData);
@@ -250,7 +250,8 @@ contract CowAuthWrapperTest is Test {
         mockSettlement.setCallback(address(wrapper), settlementOrderDigest, hex"", validTo);
 
         bytes4 result = wrapper.wrappedSettle(
-            _emptySettleData(), _chained(_buildWrapperData(nestedAppData, orderData, new bytes(65), params))
+            _emptySettleData(),
+            _chained(_buildWrapperData(nestedAppData, orderData, new bytes(CowAuthLibrary.SIGNATURE_LENGTH), params))
         );
 
         assertEq(result, ICowWrapper.wrappedSettle.selector);
@@ -399,7 +400,8 @@ contract CowAuthWrapperTest is Test {
 
         mockSettlement.setCallback(address(wrapper), sDigest, hex"", validTo);
         // v = 0 → pre-approved branch, but the digest was never approved.
-        bytes memory wrapperData = _buildWrapperData(nestedAppData, orderData, new bytes(65), params);
+        bytes memory wrapperData =
+            _buildWrapperData(nestedAppData, orderData, new bytes(CowAuthLibrary.SIGNATURE_LENGTH), params);
 
         vm.expectPartialRevert(CowAuthWrapper.Unauthorized.selector);
         wrapper.wrappedSettle(_emptySettleData(), _chained(wrapperData));
@@ -432,7 +434,7 @@ contract CowAuthWrapperTest is Test {
             ICowSettlement.settle,
             (new address[](0), new uint256[](0), new ICowSettlement.Trade[](0), _emptyInteractions())
         );
-        bytes memory tooShort = new bytes(100); // < 481
+        bytes memory tooShort = new bytes(100); // < CowAuthLibrary.WRAPPER_PARAMS_OFFSET
 
         vm.expectPartialRevert(CowAuthWrapper.InvalidWrapperData.selector);
         wrapper.wrappedSettle(settleData, _chained(tooShort));
