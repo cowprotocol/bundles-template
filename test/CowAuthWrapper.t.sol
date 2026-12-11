@@ -159,7 +159,9 @@ contract CowAuthWrapperTest is Test {
         // solhint-enable gas-small-strings
         assertEq(
             wrapper.ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH(),
-            vm.eip712HashType(string.concat(CowAuthLibrary.ORDER_TYPE_STRING, params, envelope)),
+            vm.eip712HashType(
+                string.concat(CowAuthLibrary.ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_STRING, params, envelope)
+            ),
             "order type hash"
         );
         assertEq(
@@ -236,7 +238,7 @@ contract CowAuthWrapperTest is Test {
         assertEq(orderData.length, 384);
 
         bytes32 settlementOrderDigest =
-            _orderDigest(wrapper.SETTLEMENT_DOMAIN_SEPARATOR(), CowAuthLibrary.ORDER_TYPE_HASH, orderData);
+            _orderDigest(wrapper.SETTLEMENT_DOMAIN_SEPARATOR(), CowAuthLibrary.SETTLEMENT_ORDER_TYPE_HASH, orderData);
         bytes32 wrapperOrderDigest = _orderDigest(
             wrapper.WRAPPER_DOMAIN_SEPARATOR(), wrapper.ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH(), orderData
         );
@@ -288,7 +290,7 @@ contract CowAuthWrapperTest is Test {
 
         mockSettlement.setCallback(
             address(wrapper),
-            _orderDigest(wrapper.SETTLEMENT_DOMAIN_SEPARATOR(), CowAuthLibrary.ORDER_TYPE_HASH, orderData),
+            _orderDigest(wrapper.SETTLEMENT_DOMAIN_SEPARATOR(), CowAuthLibrary.SETTLEMENT_ORDER_TYPE_HASH, orderData),
             hex"",
             validTo
         );
@@ -320,7 +322,7 @@ contract CowAuthWrapperTest is Test {
             _buildEncodeData(sellToken, address(0xBEEF), address(0xCAFE), 1 ether, 2000e6, validTo, orderAppData, 0);
 
         settlementOrderDigest =
-            _orderDigest(wrapper.SETTLEMENT_DOMAIN_SEPARATOR(), CowAuthLibrary.ORDER_TYPE_HASH, orderData);
+            _orderDigest(wrapper.SETTLEMENT_DOMAIN_SEPARATOR(), CowAuthLibrary.SETTLEMENT_ORDER_TYPE_HASH, orderData);
         bytes32 wrapperOrderDigest = _orderDigest(
             wrapper.WRAPPER_DOMAIN_SEPARATOR(), wrapper.ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH(), orderData
         );
@@ -351,7 +353,7 @@ contract CowAuthWrapperTest is Test {
         (, bytes32 orderAppData) = _appDataHashes(nestedAppData, params);
         orderData = _buildEncodeData(owner, address(0xBEEF), address(0xCAFE), 1 ether, 2000e6, validTo, orderAppData, 0);
         settlementOrderDigest =
-            _orderDigest(wrapper.SETTLEMENT_DOMAIN_SEPARATOR(), CowAuthLibrary.ORDER_TYPE_HASH, orderData);
+            _orderDigest(wrapper.SETTLEMENT_DOMAIN_SEPARATOR(), CowAuthLibrary.SETTLEMENT_ORDER_TYPE_HASH, orderData);
         wrapperOrderDigest = _orderDigest(
             wrapper.WRAPPER_DOMAIN_SEPARATOR(), wrapper.ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH(), orderData
         );

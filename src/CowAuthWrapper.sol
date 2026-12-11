@@ -31,13 +31,16 @@ library CowAuthLibrary {
         bytes32 wrapperData;
     }
 
-    /// @dev Canonical CoW `Order` type hash.
-    bytes32 internal constant ORDER_TYPE_HASH = keccak256(
+    /// @dev The CoW settlement's own `Order` type hash, as in `GPv2Order.TYPE_HASH`. Used for the settlement
+    ///      order digest.
+    bytes32 internal constant SETTLEMENT_ORDER_TYPE_HASH = keccak256(
         "Order(address sellToken,address buyToken,address receiver,uint256 sellAmount,uint256 buyAmount,uint32 validTo,bytes32 appData,uint256 feeAmount,string kind,bool partiallyFillable,string sellTokenBalance,string buyTokenBalance)"
     );
 
-    /// @dev The EIP-712 `Order` struct definition
-    string internal constant ORDER_TYPE_STRING =
+    /// @dev The `Order` type definition the user signs for this wrapper. It's CoW's `Order` with `bytes32 appData`
+    ///      replaced by `WrapperAndAppData wrapperAndAppData`, which encodes to the same 32-byte word.
+    ///      With this, the wallet can present the wrapper data clearly to the user.
+    string internal constant ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_STRING =
         "Order(address sellToken,address buyToken,address receiver,uint256 sellAmount,uint256 buyAmount,uint32 validTo,WrapperAndAppData wrapperAndAppData,uint256 feeAmount,string kind,bool partiallyFillable,string sellTokenBalance,string buyTokenBalance)";
 
     // solhint-enable gas-small-strings
@@ -202,8 +205,11 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
         }
         orderReferencedTypeDefs[referencedCount] = wrapperStructDef;
 
-        ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH =
-            keccak256(CowAuthLibrary.encodeType(CowAuthLibrary.ORDER_TYPE_STRING, orderReferencedTypeDefs));
+        ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH = keccak256(
+            CowAuthLibrary.encodeType(
+                CowAuthLibrary.ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_STRING, orderReferencedTypeDefs
+            )
+        );
         WRAPPER_AND_APP_DATA_TYPE_HASH = keccak256(CowAuthLibrary.encodeType(wrapperStructDef, referencedTypeDefs));
     }
 
@@ -399,7 +405,7 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     {
         // Copy the calldata order data into memory so we can prefix the EIP-712 type hash in place.
         bytes memory orderDataMem = orderData;
-        bytes32 settlementTypeHash = CowAuthLibrary.ORDER_TYPE_HASH;
+        bytes32 settlementTypeHash = CowAuthLibrary.SETTLEMENT_ORDER_TYPE_HASH;
         bytes32 wrapperTypeHash = ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH;
         bytes32 settlementStructHash;
         bytes32 wrapperStructHash;
