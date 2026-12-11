@@ -126,24 +126,49 @@ Inherit from `CowAuthWrapper` and provide:
   order. It's OK for this value to be supplied as part of the signed `wrapperData`.
 - **`_authedWrap(settleData, params, remaining)`**: your logic. It must call `_next(settleData, remaining)`.
 - **`validateWrapperData`** and **`name`**, as for any `CowWrapper`.
-- Optionally, **`_wrapperSigningData(params)`**: returns the EIP-712 encoding of your params, whose `keccak256` is
-  their `hashStruct` (type hash, then static fields inline, then dynamic fields replaced by their hash). **If your parameters
-  are all fixed-length, then this function does not need to be supplied.**
+- **`_wrapperSigningData(params)`**: returns the EIP-712 encoding of your params, whose `keccak256` is
+  their `hashStruct`. See the below section for more info.
 - Optionally, **`_settlementOrderOwner`**: override it if the CoW order owner isn't the wrapper itself,
   e.g. a smart account that forwards `isValidSignature` to the wrapper. This is the contract that the Settlement
   will call to validate the EIP-1271.
 
+### Implementing `_wrapperSigningData`
+
+`_wrapperSigningData` is used to transform the raw wrapper data into the EIP-712 compliant struct-to-hash.
+
+**If your params have no dynamic or nested fields (aka string, bytes, or some sub-structure)**, you can return the data of this function unchanged:
+
+```solidity
+// wrapperData = abi.encode(WRAPPER_PARAMS_TYPE_HASH, target, amount)
+function _wrapperSigningData(bytes calldata wrapperData) internal pure override returns (bytes memory) {
+    return wrapperData;
+}
+```
+
+**If your params have dynamic fields**, decode them and re-encode them with each dynamic field replaced by its
+hash. As an example, [`BasicAuthWrapper`](../src/examples/BasicAuthWrapper.sol) has a field `string label`, so we need to re-encode:
+
+```solidity
+function _wrapperSigningData(bytes calldata wrapperData) internal pure override returns (bytes memory) {
+    WrapperParams memory params = abi.decode(wrapperData, (WrapperParams));
+    return abi.encode(WRAPPER_PARAMS_TYPE_HASH, params.target, params.amount, keccak256(bytes(params.label)));
+}
+```
+
+> [!WARNING]
+> `_wrapperSigningData` must cover **all** of the data it receives. Each byte has to either be passed through
+> unchanged or be folded into a hash (the `hashStruct` of a nested struct, or the `keccak256` of a dynamic
+> value) that is part of the returned encoding. If any of the params is left out, a solver can change it without
+> invalidating the signature.
+
 ## Funding the order
 
-The settlement pulls the sell tokens from the order owner, and the order owner is a contract (by default the
-wrapper itself), not the user. So the user's funds have to reach that contract somehow. There are two main ways
-to do this.
+The settlement pulls the sell tokens from the order owner, and the order owner needs to be able to operate via EIP-1271--aka through a contract. So the user's funds have to reach that contract somehow. There are two currently known ways to do this.
 
 ### 1. The wrapper pulls the user's funds
 
-The user approves the wrapper for the sell token. In `_authedWrap`, the wrapper transfers the user's funds to
-itself (with the authorized params, e.g. the user's address and the amount), and it is the order owner, so the
-settlement pulls them from the wrapper.
+The user approves the wrapper to spend the sell token. In `_authedWrap`, the wrapper transfers the user's funds to
+itself (with the authorized params, e.g. the user's address and the amount), and the wrapper itself is the order owner.
 
 - **Benefits**: simple. Nothing extra to deploy, and the user needs only one approval, as with a plain CoW order.
   It also costs the least gas: one transfer into the wrapper and no extra contract calls.
@@ -157,8 +182,8 @@ settlement pulls them from the wrapper.
 ### 2. A proxy contract holds the user's funds
 
 A contract is deployed for the user (e.g. a minimal proxy at a deterministic address) to hold their funds. The
-proxy is the order owner: it approves the CoW vault relayer, and it implements `isValidSignature` by forwarding
-the call to the wrapper. The wrapper overrides `_settlementOrderOwner` to return the proxy.
+proxy is the order owner and implements `isValidSignature` by forwarding
+the call to the wrapper. The wrapper overrides `_settlementOrderOwner` to inform on the proxy address.
 
 - **Benefits**: buy orders and partially fillable orders work. The funds sit in the proxy, so the settlement
   pulls exactly the amount each fill needs, with nothing to refund and nothing to track across fills.
