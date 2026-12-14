@@ -131,8 +131,7 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     /// @param wrapperParamsTypeHash The EIP-712 type hash of the wrapper's params struct
     /// @param settlement The CoW settlement contract
     /// @dev Implementations should supply the domain and type hashes from constants. settlement is supplied by
-    ///      the deployer of the contract. The type hashes are not checked here: a wrong one makes every order
-    ///      through the wrapper fail to validate, so check them in tests against `vm.eip712HashType`.
+    ///      the deployer of the contract. The type hashes are not checked here.
     constructor(
         string memory domainName,
         string memory domainVersion,
@@ -189,11 +188,10 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
         require(SETTLEMENT.filledAmount(orderUid) > filledBefore, OrderNotFilled(settlementOrderDigest));
     }
 
-    /// @notice Authorizes the order being wrapped and commits it for the upcoming `isValidSignature` call
+    /// @notice Authorizes the order being wrapped and records it for the upcoming `isValidSignature` call
     /// @dev Validates the order against the wrapper params, verifies the owner's authorization over the
-    ///      wrapper-domain order digest, records that digest in transient storage (keyed by the settlement digest
-    ///      GPv2 will pass to `isValidSignature`), and returns the GPv2 orderUid plus its current filled amount
-    ///      so `_wrap` can confirm the order was actually executed.
+    ///      wrapper-domain order digest, records that digest in transient storage, and returns the GPv2 orderUid
+    ///      plus its current filled amount so `_wrap` can confirm the order was actually executed.
     /// @param orderData The 384-byte order orderData.
     /// @param wrapperParams The raw wrapper-specific params.
     /// @param nestedAppData The ordinary CoW app-data hash committed inside the WrapperAndAppData envelope.
@@ -266,9 +264,7 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
         return _computeOrderAppData(keccak256(bytes(nestedAppData)), wrapperParams);
     }
 
-    /// @dev Hashes the `WrapperAndAppData` envelope into the `orderAppData`:
-    ///      keccak256(WRAPPER_AND_APP_DATA_TYPE_HASH ‖ nestedAppData ‖ hashStruct(params)), where
-    ///      hashStruct(params) = keccak256(WRAPPER_PARAMS_TYPE_HASH ‖ _wrapperEncodeData(wrapperParams)).
+    /// @dev Hashes the `WrapperAndAppData` envelope into the `orderAppData`
     function _computeOrderAppData(bytes32 nestedAppData, bytes calldata wrapperParams) internal view returns (bytes32) {
         bytes32 wrapperParamsHash =
             keccak256(abi.encodePacked(WRAPPER_PARAMS_TYPE_HASH, _wrapperEncodeData(wrapperParams)));
@@ -286,12 +282,11 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
 
     /// @notice Returns the EIP-712 `encodeData` of the wrapper's params, i.e. what `hashStruct` hashes after the
     ///         type hash: `hashStruct(params) = keccak256(WRAPPER_PARAMS_TYPE_HASH ‖ _wrapperEncodeData(params))`.
-    /// @dev Do NOT include the type hash: the base contract prefixes `WRAPPER_PARAMS_TYPE_HASH`. Per EIP-712,
-    ///      atomic fields (address, bool, uintN, intN, bytesN) are inlined as 32-byte words, and every string,
+    /// @dev Per EIP-712, atomic fields (address, bool, uintN, intN, bytesN) are inlined as 32-byte words, and every string,
     ///      bytes, array (fixed-size included) and nested struct is replaced by its hash. If the params have only
     ///      atomic fields and are `abi.encode`d, the raw `wrapperData` already is the `encodeData` and can be
     ///      returned unchanged.
-    ///      The returned value must cover all of `wrapperData`: any byte left out can be changed by the solver.
+    ///      The returned value must cover all of `wrapperData`.
     /// @param wrapperData The raw wrapper-specific params
     /// @return The EIP-712 `encodeData` of the params, without the type hash
     function _wrapperEncodeData(bytes calldata wrapperData) internal view virtual returns (bytes memory);
@@ -308,16 +303,16 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
         virtual
         returns (address);
 
-    /// @notice Returns the account that CoW Protocol treats as the order's owner — the EIP-1271 verifier GPv2
-    ///         calls `isValidSignature` on, and the account GPv2 pulls the order's sell tokens from.
+    /// @notice Returns the account that CoW Protocol treats as the order's owner — the EIP-1271 verifier the settlement contract
+    ///         calls `isValidSignature` on, and the account the settlement contract pulls the order's sell tokens from.
     /// @dev In most cases, `address(this)` should be returned by this function. However, if a smart contract
     ///      account which is simply forwarding its order validation via `isValidSignature`, then the appropriate
     ///      smart contract account address should be returned instead.
     ///
     ///      SECURITY: `isValidSignature` accepts an order only for the owner returned here, and it identifies the
     ///      owner as its caller. However, if multiple users are authorized to trade from the same `_settlementOrderOwner`,
-    ///      any authenticated owner could send funds from any other owner. Do not share multiple authorized accounts for a single
-    ///      `_settlementOrderOwner`.
+    ///      any authenticated owner could send funds from any other owner. Therefore, do not share multiple authorized 
+    ///      accounts for a single `_settlementOrderOwner`.
     function _settlementOrderOwner(
         bytes calldata,
         /* orderData */
@@ -332,7 +327,7 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     }
 
     /// @notice Recomputes the settlement- and wrapper-domain EIP-712 order digests from an order's orderData.
-    /// @dev A large portion of this was copied from `GPv2Signer`'s `ecdsaRecover`: the wrapper-domain digest
+    /// @dev A large portion of this was copied from `GPv2Signer`'s `ecdsaRecover`. The wrapper-domain digest
     ///      is the same shape a regular CoW signature uses, except the domain separator is this wrapper's.
     ///      Using a distinct domain separator prevents an order signed for the wrapper from being replayed as
     ///      a plain CoW order (and vice-versa). Both digests are computed here because `_wrap` needs the
@@ -387,8 +382,7 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     }
 
     /// @dev Derives the transient-storage slot that carries the pending order's verified wrapper digest from
-    ///      `_wrap` to `isValidSignature`, keyed by `settlementOrderDigest` and the order owner GPv2 validates it
-    ///      for, and namespaced so it never collides with transient slots a concrete wrapper might use.
+    ///      `_wrap` to `isValidSignature`.
     function _pendingSlot(bytes32 settlementOrderDigest, address settlementOrderOwner)
         private
         pure
@@ -401,9 +395,6 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
 
     /// @notice Implements EIP-1271 `isValidSignature`, called by GPv2 during `settle` for the order this
     ///         wrapper verifies.
-    /// @dev GPv2 passes no owner, so the owner is inferred from the caller: when GPv2 calls this wrapper
-    ///      directly, the order owner is this wrapper; otherwise the caller is an account forwarding its own
-    ///      `isValidSignature` here (see `_settlementOrderOwner`), and that account is the order owner.
     /// @param orderDigest The order digest as recognized by the settlement contract.
     /// @return magicValue `IERC1271.isValidSignature.selector` if `_wrap` committed the order for this owner
     function isValidSignature(
@@ -414,6 +405,7 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
         view
         returns (bytes4 magicValue)
     {
+        // We match the owner of the order by inferring from msg.sender
         address settlementOrderOwner = msg.sender == address(SETTLEMENT) ? address(this) : msg.sender;
         bytes32 digestSlot = _pendingSlot(orderDigest, settlementOrderOwner);
         bytes32 wrapperOrderDigest;
