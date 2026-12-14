@@ -131,7 +131,7 @@ Inherit from `CowAuthWrapper` and provide:
 - Optionally, **`_settlementOrderOwner`**: override it if the CoW order owner isn't the wrapper itself,
   e.g. a smart account that forwards `isValidSignature` to the wrapper. This is the contract that the Settlement
   will call to validate the EIP-1271. It is possible to create a situation that can let one user spend another user's funds: read
-  [Security pitfalls: `_settlementOrderOwner`](#security-pitfalls-_settlementorderowner) before overriding it.
+  [Security pitfall while using `_settlementOrderOwner`](#security-pitfall-while-using-_settlementorderowner) before overriding it.
 
 ### Implementing `_wrapperSigningData`
 
@@ -187,7 +187,7 @@ A contract is deployed for the user (e.g. a minimal proxy at a deterministic add
 proxy is the order owner and implements `isValidSignature` by forwarding
 the call to the wrapper. The wrapper overrides `_settlementOrderOwner` to inform on the proxy address.
 Each user needs their own proxy, and the proxy must call the wrapper itself: see
-[Security pitfalls: `_settlementOrderOwner`](#security-pitfalls-_settlementorderowner).
+[Security pitfall while using `_settlementOrderOwner`](#security-pitfall-while-using-_settlementorderowner).
 
 - **Benefits**: buy orders and partially fillable orders work. The funds sit in the proxy, so the settlement
   pulls exactly the amount each fill needs, with nothing to refund and nothing to track across fills.
