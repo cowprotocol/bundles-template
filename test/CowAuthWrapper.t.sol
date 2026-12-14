@@ -7,13 +7,9 @@ import {IERC1271} from "openzeppelin-contracts/contracts/interfaces/IERC1271.sol
 import {CowAuthLibrary, CowAuthWrapper} from "src/CowAuthWrapper.sol";
 import {CowWrapper, ICowAuthentication, ICowSettlement, ICowWrapper} from "src/CowWrapper.sol";
 import {PreApprovedHashes} from "src/PreApprovedHashes.sol";
-import {
-    BasicAuthWrapper,
-    WRAPPER_AND_APP_DATA_TYPE_HASH,
-    WRAPPER_PARAMS_TYPE_HASH,
-    WrapperParams
-} from "src/examples/BasicAuthWrapper.sol";
+import {BasicAuthWrapper, WRAPPER_PARAMS_TYPE_HASH, WrapperParams} from "src/examples/BasicAuthWrapper.sol";
 import {MockCowAuthentication} from "test/mocks/MockCowProtocol.sol";
+import {ForwardingProxy, ProxyOwnedAuthWrapper} from "test/mocks/MockProxyOwnedAuthWrapper.sol";
 
 // ---------------------------------------------------------------------------
 // Test helpers
@@ -39,6 +35,9 @@ contract MockSettlement is ICowSettlement {
     bytes32 public erc1271Digest;
     bytes public erc1271SigData;
     uint32 public erc1271ValidTo;
+    // When set, `settle` also validates the same order digest for this second owner, as GPv2 would for a second
+    // trade with identical order data but a different owner.
+    address public secondErc1271Target;
     bool public settleWasCalled;
     // When true (default), `settle` records a fill for the order's uid so the wrapper's post-settle
     // `filledAmount` check passes. Set false to simulate a settlement that never fills the order.
@@ -57,6 +56,10 @@ contract MockSettlement is ICowSettlement {
         settleWasCalled = false;
     }
 
+    function setSecondTarget(address target) external {
+        secondErc1271Target = target;
+    }
+
     function setFillOrder(bool value) external {
         fillOrder = value;
     }
@@ -70,6 +73,10 @@ contract MockSettlement is ICowSettlement {
         // Mirrors what GPv2Settlement does for ERC-1271 orders.
         bytes4 magic = IERC1271(erc1271Target).isValidSignature(erc1271Digest, erc1271SigData);
         require(magic == IERC1271.isValidSignature.selector, WrongMagicValue(magic));
+        if (secondErc1271Target != address(0)) {
+            magic = IERC1271(secondErc1271Target).isValidSignature(erc1271Digest, erc1271SigData);
+            require(magic == IERC1271.isValidSignature.selector, WrongMagicValue(magic));
+        }
         settleWasCalled = true;
 
         // Simulate GPv2 recording the fill for this order's uid (orderDigest ‖ owner ‖ validTo), where the
@@ -447,6 +454,95 @@ contract CowAuthWrapperTest is Test {
     }
 
     // -----------------------------------------------------------------------
+    // Order owner binding: the settlement order digest doesn't include the owner
+    // -----------------------------------------------------------------------
+
+    /// @dev Builds an order for `params` with every field fixed, pre-approves it as `owner`, and returns the
+    ///      wrapper data plus the settlement order digest. Two owners settling this order share the digest.
+    function _preApprovedOrder(CowAuthWrapper authWrapper, WrapperParams memory params, uint32 validTo)
+        internal
+        returns (bytes memory wrapperData, bytes32 settlementOrderDigest)
+    {
+        bytes32 nestedAppData = keccak256("owner-binding-app-data");
+        bytes32 orderAppData = keccak256(
+            abi.encodePacked(
+                authWrapper.WRAPPER_AND_APP_DATA_TYPE_HASH(),
+                nestedAppData,
+                keccak256(
+                    abi.encode(WRAPPER_PARAMS_TYPE_HASH, params.target, params.amount, keccak256(bytes(params.label)))
+                )
+            )
+        );
+        bytes memory orderData =
+            _buildEncodeData(owner, address(0xBEEF), address(0xCAFE), 1 ether, 2000e6, validTo, orderAppData, 0);
+        settlementOrderDigest =
+            _orderDigest(authWrapper.SETTLEMENT_DOMAIN_SEPARATOR(), CowAuthLibrary.ORDER_TYPE_HASH, orderData);
+        bytes32 wrapperOrderDigest = _orderDigest(
+            authWrapper.WRAPPER_DOMAIN_SEPARATOR(), authWrapper.ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH(), orderData
+        );
+        vm.prank(owner);
+        authWrapper.setPreApprovedHash(wrapperOrderDigest, true);
+        wrapperData = _buildWrapperData(nestedAppData, orderData, new bytes(65), params);
+    }
+
+    /// @dev Deploys a `ProxyOwnedAuthWrapper` on the mock settlement where `owner` and a second user each own a
+    ///      `ForwardingProxy`.
+    function _proxyOwnedSetup()
+        internal
+        returns (ProxyOwnedAuthWrapper proxyWrapper, ForwardingProxy ownerProxy, ForwardingProxy otherProxy)
+    {
+        proxyWrapper = new ProxyOwnedAuthWrapper(ICowSettlement(address(mockSettlement)));
+        ownerProxy = new ForwardingProxy(IERC1271(address(proxyWrapper)));
+        otherProxy = new ForwardingProxy(IERC1271(address(proxyWrapper)));
+        proxyWrapper.setProxy(owner, address(ownerProxy));
+        proxyWrapper.setProxy(makeAddr("other user"), address(otherProxy));
+    }
+
+    /// @dev An order committed for one user's proxy validates when GPv2 calls through that proxy.
+    function test_isValidSignature_acceptsCommittedOrderThroughOwnerProxy() public {
+        (ProxyOwnedAuthWrapper proxyWrapper, ForwardingProxy ownerProxy,) = _proxyOwnedSetup();
+        WrapperParams memory params = WrapperParams({target: owner, amount: 1, label: "proxy"});
+        uint32 validTo = uint32(block.timestamp + 1 hours);
+        (bytes memory wrapperData, bytes32 settlementOrderDigest) = _preApprovedOrder(proxyWrapper, params, validTo);
+
+        mockSettlement.setCallback(address(ownerProxy), settlementOrderDigest, hex"", validTo);
+        proxyWrapper.wrappedSettle(_emptySettleData(), _chained(wrapperData));
+
+        assertTrue(mockSettlement.settleWasCalled());
+    }
+
+    /// @dev While an order is committed for one user's proxy, an identical order owned by another proxy that
+    ///      forwards to the same wrapper has the same settlement digest, and must still be rejected.
+    function test_isValidSignature_rejectsSameDigestForOtherProxy() public {
+        (ProxyOwnedAuthWrapper proxyWrapper, ForwardingProxy ownerProxy, ForwardingProxy otherProxy) =
+            _proxyOwnedSetup();
+        WrapperParams memory params = WrapperParams({target: owner, amount: 1, label: "proxy"});
+        uint32 validTo = uint32(block.timestamp + 1 hours);
+        (bytes memory wrapperData, bytes32 settlementOrderDigest) = _preApprovedOrder(proxyWrapper, params, validTo);
+
+        mockSettlement.setCallback(address(ownerProxy), settlementOrderDigest, hex"", validTo);
+        mockSettlement.setSecondTarget(address(otherProxy));
+
+        vm.expectRevert(abi.encodeWithSelector(CowAuthWrapper.UnknownOrder.selector, settlementOrderDigest));
+        proxyWrapper.wrappedSettle(_emptySettleData(), _chained(wrapperData));
+    }
+
+    /// @dev When the wrapper itself owns the order, a forwarder calling `isValidSignature` for the same digest
+    ///      is a different owner, and must be rejected.
+    function test_isValidSignature_rejectsSameDigestForForwarderOfWrapperOwnedOrder() public {
+        ForwardingProxy forwarder = new ForwardingProxy(IERC1271(address(wrapper)));
+        WrapperParams memory params = WrapperParams({target: owner, amount: 1, label: "direct"});
+        uint32 validTo = uint32(block.timestamp + 1 hours);
+        (bytes memory wrapperData, bytes32 settlementOrderDigest) = _preApprovedOrder(wrapper, params, validTo);
+
+        mockSettlement.setCallback(address(wrapper), settlementOrderDigest, hex"", validTo);
+        mockSettlement.setSecondTarget(address(forwarder));
+
+        vm.expectRevert(abi.encodeWithSelector(CowAuthWrapper.UnknownOrder.selector, settlementOrderDigest));
+        wrapper.wrappedSettle(_emptySettleData(), _chained(wrapperData));
+    }
+
+    // -----------------------------------------------------------------------
     // Pre-approved hash: replay protection
     // -----------------------------------------------------------------------
 
@@ -492,7 +588,7 @@ contract CowAuthWrapperTest is Test {
     /// once the orderData and signature are known.
     function _appDataHashes(bytes32 nestedAppData, WrapperParams memory params)
         internal
-        pure
+        view
         returns (bytes32 wrapperParamsHash, bytes32 orderAppData)
     {
         // wrapperParamsHash == hashStruct(WrapperParams): the dynamic `label` is replaced by its hash and
@@ -502,7 +598,8 @@ contract CowAuthWrapperTest is Test {
         );
 
         // orderAppData = hashStruct(WrapperAndAppData) — proper EIP-712 with type hash prefix.
-        orderAppData = keccak256(abi.encodePacked(WRAPPER_AND_APP_DATA_TYPE_HASH, nestedAppData, wrapperParamsHash));
+        orderAppData =
+            keccak256(abi.encodePacked(wrapper.WRAPPER_AND_APP_DATA_TYPE_HASH(), nestedAppData, wrapperParamsHash));
     }
 
     /// @notice Assembles the on-chain wrapperData:

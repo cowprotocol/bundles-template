@@ -130,7 +130,8 @@ Inherit from `CowAuthWrapper` and provide:
   their `hashStruct`. See the below section for more info.
 - Optionally, **`_settlementOrderOwner`**: override it if the CoW order owner isn't the wrapper itself,
   e.g. a smart account that forwards `isValidSignature` to the wrapper. This is the contract that the Settlement
-  will call to validate the EIP-1271.
+  will call to validate the EIP-1271. It is possible to create a situation that can let one user spend another user's funds: read
+  [Security pitfalls: `_settlementOrderOwner`](#security-pitfalls-_settlementorderowner) before overriding it.
 
 ### Implementing `_wrapperSigningData`
 
@@ -185,11 +186,21 @@ itself (with the authorized params, e.g. the user's address and the amount), and
 A contract is deployed for the user (e.g. a minimal proxy at a deterministic address) to hold their funds. The
 proxy is the order owner and implements `isValidSignature` by forwarding
 the call to the wrapper. The wrapper overrides `_settlementOrderOwner` to inform on the proxy address.
+Each user needs their own proxy, and the proxy must call the wrapper itself: see
+[Security pitfalls: `_settlementOrderOwner`](#security-pitfalls-_settlementorderowner).
 
 - **Benefits**: buy orders and partially fillable orders work. The funds sit in the proxy, so the settlement
   pulls exactly the amount each fill needs, with nothing to refund and nothing to track across fills.
 - **Drawbacks**: more complex, and more gas. The proxy has to be deployed (once per user), the user has to
   move funds into it, and each signature check costs an extra call from the proxy to the wrapper.
+
+## Security pitfall while using `_settlementOrderOwner`
+
+GPv2 doesn't tell `isValidSignature` who owns the order it's checking. It passes the order digest, which
+doesn't include the owner, and signature bytes chosen by the solver. So the wrapper records each approval for the pair (order digest, `_settlementOrderOwner`) to prevent funds from being accessed from the wrong proxy.
+
+This only protects users if `_settlementOrderOwner` **does not pool funds from multiple users.** Any order 
+that one of its authorizing owners signs can spend everything the order owner holds.
 
 ## Things to keep in mind
 

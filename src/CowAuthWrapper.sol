@@ -151,7 +151,8 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     error OrderAppDataMismatch(bytes32 computed, bytes32 orderAppData);
     /// @dev `wrapperData` handed to `_wrap` is shorter than `nestedAppData(32) ‖ orderData(384) ‖ signature(65)`.
     error InvalidWrapperData(bytes wrapperData);
-    /// @dev `isValidSignature` was invoked for a digest `_wrap` never committed in this transaction.
+    /// @dev `isValidSignature` was invoked for a digest `_wrap` never committed in this transaction, or it
+    /// doesn't originate from the expected `_settlementOrderOwner`.
     error UnknownOrder(bytes32 orderDigest);
     /// @dev After settlement returned, the order this wrapper authorized was not actually filled
     error OrderNotFilled(bytes32 settlementOrderDigest);
@@ -291,8 +292,9 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
         }
 
         // Authorize the settlementOrderDigest for trading
+        address settlementOrderOwner = _settlementOrderOwner(orderData, wrapperParams);
         {
-            bytes32 digestSlot = _pendingSlot(settlementOrderDigest);
+            bytes32 digestSlot = _pendingSlot(settlementOrderDigest, settlementOrderOwner);
             // solhint-disable-next-line no-inline-assembly
             assembly {
                 tstore(digestSlot, wrapperOrderDigest)
@@ -301,9 +303,7 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
 
         // We also need the order UID to check the order trade status
         orderUid = abi.encodePacked(
-            settlementOrderDigest,
-            _settlementOrderOwner(orderData, wrapperParams),
-            uint32(uint256(bytes32(orderData[32 * 5:32 * 6])))
+            settlementOrderDigest, settlementOrderOwner, uint32(uint256(bytes32(orderData[32 * 5:32 * 6])))
         );
         filledBefore = SETTLEMENT.filledAmount(orderUid);
     }
@@ -368,6 +368,11 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     /// @dev In most cases, `address(this)` should be returned by this function. However, if a smart contract
     ///      account which is simply forwarding its order validation via `isValidSignature`, then the appropriate
     ///      smart contract account address should be returned instead.
+    ///
+    ///      SECURITY: `isValidSignature` accepts an order only for the owner returned here, and it identifies the
+    ///      owner as its caller. However, if multiple users are authorized to trade from the same `_settlementOrderOwner`,
+    ///      any authenticated owner could send funds from any other owner. Do not share multiple authorized accounts for a single
+    ///      `_settlementOrderOwner`.
     function _settlementOrderOwner(
         bytes calldata,
         /* orderData */
@@ -437,17 +442,25 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     }
 
     /// @dev Derives the transient-storage slot that carries the pending order's verified wrapper digest from
-    ///      `_wrap` to `isValidSignature`, namespaced by `settlementOrderDigest` so it never collides with
-    ///      transient slots a concrete wrapper might use.
-    function _pendingSlot(bytes32 settlementOrderDigest) private pure returns (bytes32 digestSlot) {
+    ///      `_wrap` to `isValidSignature`, keyed by `settlementOrderDigest` and the order owner GPv2 validates it
+    ///      for, and namespaced so it never collides with transient slots a concrete wrapper might use.
+    function _pendingSlot(bytes32 settlementOrderDigest, address settlementOrderOwner)
+        private
+        pure
+        returns (bytes32 digestSlot)
+    {
         // forge-lint: disable-next-line(asm-keccak256)
-        digestSlot = keccak256(abi.encodePacked(_PENDING_WRAPPER_DIGEST_NS, settlementOrderDigest));
+        digestSlot =
+            keccak256(abi.encodePacked(_PENDING_WRAPPER_DIGEST_NS, settlementOrderDigest, settlementOrderOwner));
     }
 
     /// @notice Implements EIP-1271 `isValidSignature`, called by GPv2 during `settle` for the order this
     ///         wrapper verifies.
+    /// @dev GPv2 passes no owner, so the owner is inferred from the caller: when GPv2 calls this wrapper
+    ///      directly, the order owner is this wrapper; otherwise the caller is an account forwarding its own
+    ///      `isValidSignature` here (see `_settlementOrderOwner`), and that account is the order owner.
     /// @param orderDigest The order digest as recognized by the settlement contract.
-    /// @return magicValue `IERC1271.isValidSignature.selector` if the order was previously derived by `_wrap`
+    /// @return magicValue `IERC1271.isValidSignature.selector` if `_wrap` committed the order for this owner
     function isValidSignature(
         bytes32 orderDigest,
         bytes calldata /* signatureData */
@@ -456,14 +469,15 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
         view
         returns (bytes4 magicValue)
     {
-        bytes32 digestSlot = _pendingSlot(orderDigest);
+        address settlementOrderOwner = msg.sender == address(SETTLEMENT) ? address(this) : msg.sender;
+        bytes32 digestSlot = _pendingSlot(orderDigest, settlementOrderOwner);
         bytes32 wrapperOrderDigest;
         // solhint-disable-next-line no-inline-assembly
         assembly {
             wrapperOrderDigest := tload(digestSlot)
         }
 
-        // A zero digest means `_wrap` did not commit this exact order in this transaction.
+        // A zero digest means `_wrap` did not commit this exact order for this owner in this transaction.
         require(wrapperOrderDigest != bytes32(0), UnknownOrder(orderDigest));
 
         return IERC1271.isValidSignature.selector;
