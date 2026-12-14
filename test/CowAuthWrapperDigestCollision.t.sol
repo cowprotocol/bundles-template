@@ -24,6 +24,7 @@ bytes32 constant WRAPPER_PARAMS_TYPE_HASH = keccak256("WrapperParams(address tar
 /// @dev Runs against `MockGPv2Settlement`, which validates and settles EIP-1271 trades the way GPv2 does.
 contract CowAuthWrapperDigestCollisionTest is Test {
     // Arbitrary stand-in for the settlement's EIP-712 domain separator.
+    // solhint-disable-next-line gas-small-strings
     bytes32 internal constant SETTLEMENT_DOMAIN_SEPARATOR = keccak256("mock GPv2 settlement domain separator");
 
     bytes32 internal constant KIND_SELL = keccak256("sell");

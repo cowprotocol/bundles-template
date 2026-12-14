@@ -29,6 +29,7 @@ contract MockGPv2Settlement is ICowSettlement {
     error OrderFilled(bytes orderUid);
     error LimitPriceNotRespected(uint256 executedBuyAmount, uint256 buyAmount);
     error InvalidEip1271Signature(address owner, bytes32 orderDigest);
+    error TokenTransferFailed(IERC20 token);
 
     // Names must match the ICowSettlement getters they implement.
     // solhint-disable-next-line immutable-vars-naming
@@ -93,8 +94,11 @@ contract MockGPv2Settlement is ICowSettlement {
         require(executedBuyAmount >= trade.buyAmount, LimitPriceNotRespected(executedBuyAmount, trade.buyAmount));
 
         address receiver = trade.receiver == address(0) ? owner : trade.receiver;
-        require(sellToken.transferFrom(owner, address(this), trade.sellAmount + trade.feeAmount));
-        require(buyToken.transfer(receiver, executedBuyAmount));
+        require(
+            sellToken.transferFrom(owner, address(this), trade.sellAmount + trade.feeAmount),
+            TokenTransferFailed(sellToken)
+        );
+        require(buyToken.transfer(receiver, executedBuyAmount), TokenTransferFailed(buyToken));
     }
 
     /// @dev The EIP-712 order digest in the settlement domain, as `GPv2Order.hash` computes it. It doesn't include

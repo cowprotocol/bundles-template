@@ -55,6 +55,8 @@ contract BasicAuthWrapper is CowAuthWrapper {
     {}
 
     /// @dev The EIP-712 type hash of the `Order` struct whose `appData` is the envelope
+    // Inputs are compile-time constants and EIP-712 type strings are plain concatenations by definition.
+    // forge-lint: disable-next-item(encode-packed-collision)
     function _orderTypeHash() private pure returns (bytes32) {
         return keccak256(
             abi.encodePacked(
@@ -66,6 +68,8 @@ contract BasicAuthWrapper is CowAuthWrapper {
     }
 
     /// @dev The EIP-712 type hash of the `WrapperAndAppData` envelope, followed by the `WrapperParams` definition.
+    // Inputs are compile-time constants and EIP-712 type strings are plain concatenations by definition.
+    // forge-lint: disable-next-item(encode-packed-collision)
     function _wrapperAndAppDataTypeHash() private pure returns (bytes32) {
         return keccak256(
             abi.encodePacked(
