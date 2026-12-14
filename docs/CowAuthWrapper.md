@@ -120,10 +120,13 @@ Inherit from `CowAuthWrapper` and provide:
     the same value as `name()`, and `"1"`).
   - `orderTypeHash`, `wrapperAndAppDataTypeHash` and `wrapperParamsTypeHash`: the EIP-712 type hashes of the
     `Order` struct whose `appData` is the envelope, of the envelope
-    `WrapperAndAppData(bytes32 nestedAppData,<YourParamsType> <name>)`, and of your params struct. Each is the
+    `WrapperAndAppData(bytes32 nestedAppData,<YourParamsType> wrapperData)`, and of your params struct. Each is the
     `keccak256` of the struct's definition followed by the definitions of every struct type it references, directly
-    or not, sorted by name. For `Order`, start from `CowAuthLibrary.ORDER_TYPE_STRING`. Prepare them as constants
-    next to your type definitions, as [`BasicAuthWrapper`](../src/examples/BasicAuthWrapper.sol) does.
+    or not, sorted by name. For `Order`, start from `CowAuthLibrary.SETTLEMENT_ORDER_TYPE_STRING`. Build the envelope
+    definition with `CowAuthLibrary.wrapperAndAppDataTypeDef("<YourParamsType>")` rather than writing it out: its
+    shape is fixed by how the base contract hashes it. A function call can't initialize a constant, so compute the
+    two type hashes that include the envelope in private pure functions called in the constructor arguments, and
+    keep the params type hash a constant, as [`BasicAuthWrapper`](../src/examples/BasicAuthWrapper.sol) does.
     The constructor doesn't check them. A wrong one doesn't put funds at risk, but no order through the wrapper
     can ever be filled: check them in your tests against `vm.eip712HashType`. Don't name your constants like the
     inherited immutables (e.g. `WRAPPER_PARAMS_TYPE_HASH`): inside your contract those names refer to the

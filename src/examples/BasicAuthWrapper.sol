@@ -15,23 +15,17 @@ struct WrapperParams {
 // EIP-712 definition of the above WrapperParams structure.
 string constant WRAPPER_PARAMS_STRUCT_DEF = "WrapperParams(address target,uint128 amount,string label)";
 
-// EIP-712 definition of the `WrapperAndAppData` envelope struct. Its second field references `WrapperParams`.
-string constant WRAPPER_AND_APP_DATA_STRUCT_DEF = "WrapperAndAppData(bytes32 nestedAppData,WrapperParams wrapperData)";
-
 // solhint-enable gas-small-strings
 
-// The EIP-712 type hashes passed to CowAuthWrapper. Each is the keccak256 of a struct definition followed by the
-// definitions of the struct types it references, sorted by name (`WrapperAndAppData` sorts before `WrapperParams`).
-// They must not be named like the CowAuthWrapper immutables (e.g. `WRAPPER_PARAMS_TYPE_HASH`): inside the contract,
-// those names refer to the inherited immutables, which are still unset while the constructor arguments are evaluated.
+// EIP-712 type name of WrapperParams, from which `CowAuthLibrary.wrapperAndAppDataTypeDef` builds the envelope
+// `WrapperAndAppData(bytes32 nestedAppData,WrapperParams wrapperData)`.
+string constant WRAPPER_PARAMS_TYPE_NAME = "WrapperParams";
+
+// The EIP-712 type hash of WrapperParams, passed to CowAuthWrapper. It must not be named like the CowAuthWrapper
+// immutables (e.g. `WRAPPER_PARAMS_TYPE_HASH`): inside the contract, those names refer to the inherited immutables,
+// which are still unset while the constructor arguments are evaluated. The two type hashes that include the envelope
+// are computed in the contract, as `CowAuthLibrary.wrapperAndAppDataTypeDef` can't initialize a constant.
 bytes32 constant WRAPPER_PARAMS_STRUCT_TYPE_HASH = keccak256(bytes(WRAPPER_PARAMS_STRUCT_DEF));
-bytes32 constant WRAPPER_AND_APP_DATA_STRUCT_TYPE_HASH =
-    keccak256(abi.encodePacked(WRAPPER_AND_APP_DATA_STRUCT_DEF, WRAPPER_PARAMS_STRUCT_DEF));
-bytes32 constant ORDER_STRUCT_TYPE_HASH = keccak256(
-    abi.encodePacked(
-        CowAuthLibrary.SETTLEMENT_ORDER_TYPE_STRING, WRAPPER_AND_APP_DATA_STRUCT_DEF, WRAPPER_PARAMS_STRUCT_DEF
-    )
-);
 
 // Human readable name of this wrapper, used both as `name()` and as the EIP-712 domain name users see when signing.
 string constant WRAPPER_NAME = "Basic Auth Demo Wrapper";
@@ -53,12 +47,32 @@ contract BasicAuthWrapper is CowAuthWrapper {
         CowAuthWrapper(
             WRAPPER_NAME,
             WRAPPER_VERSION,
-            ORDER_STRUCT_TYPE_HASH,
-            WRAPPER_AND_APP_DATA_STRUCT_TYPE_HASH,
+            _orderTypeHash(),
+            _wrapperAndAppDataTypeHash(),
             WRAPPER_PARAMS_STRUCT_TYPE_HASH,
             settlement
         )
     {}
+
+    /// @dev The EIP-712 type hash of the `Order` struct whose `appData` is the envelope
+    function _orderTypeHash() private pure returns (bytes32) {
+        return keccak256(
+            abi.encodePacked(
+                CowAuthLibrary.SETTLEMENT_ORDER_TYPE_STRING,
+                CowAuthLibrary.wrapperAndAppDataTypeDef(WRAPPER_PARAMS_TYPE_NAME),
+                WRAPPER_PARAMS_STRUCT_DEF
+            )
+        );
+    }
+
+    /// @dev The EIP-712 type hash of the `WrapperAndAppData` envelope, followed by the `WrapperParams` definition.
+    function _wrapperAndAppDataTypeHash() private pure returns (bytes32) {
+        return keccak256(
+            abi.encodePacked(
+                CowAuthLibrary.wrapperAndAppDataTypeDef(WRAPPER_PARAMS_TYPE_NAME), WRAPPER_PARAMS_STRUCT_DEF
+            )
+        );
+    }
 
     /// @notice A human readable label for this wrapper
     /// @return The wrapper name

@@ -24,6 +24,36 @@ contract CowAuthWrapperUnitTest is Test {
     }
 
     // -----------------------------------------------------------------------
+    // Type hashes of a params struct that references another struct
+    // -----------------------------------------------------------------------
+
+    /// @notice A params struct referencing another struct, with the envelope built by
+    ///         `CowAuthLibrary.wrapperAndAppDataTypeDef`: the type hashes must match forge's canonical
+    ///         EIP-712 encoding. The definitions passed to forge are out of order on purpose: forge sorts them.
+    function test_typeHashes_nestedParamsTypes() public {
+        MockCowAuthentication auth = new MockCowAuthentication();
+        NestedAuthWrapper w = new NestedAuthWrapper(ICowSettlement(address(new MockCowSettlement(address(auth)))));
+
+        string memory outer = OUTER_STRUCT_DEF;
+        string memory inner = INNER_STRUCT_DEF;
+        // Written out rather than built with `CowAuthLibrary.wrapperAndAppDataTypeDef`, to check its output.
+        // solhint-disable-next-line gas-small-strings
+        string memory envelope = "WrapperAndAppData(bytes32 nestedAppData,Outer wrapperData)";
+
+        assertEq(w.WRAPPER_PARAMS_TYPE_HASH(), vm.eip712HashType(string.concat(outer, inner)), "params type hash");
+        assertEq(
+            w.WRAPPER_AND_APP_DATA_TYPE_HASH(),
+            vm.eip712HashType(string.concat(envelope, outer, inner)),
+            "envelope type hash"
+        );
+        assertEq(
+            w.ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH(),
+            vm.eip712HashType(string.concat(CowAuthLibrary.SETTLEMENT_ORDER_TYPE_STRING, envelope, outer, inner)),
+            "order type hash"
+        );
+    }
+
+    // -----------------------------------------------------------------------
     // ERC-165
     // -----------------------------------------------------------------------
 
@@ -98,6 +128,60 @@ contract CowAuthWrapperUnitTest is Test {
 
         vm.expectRevert(abi.encodeWithSelector(PreApprovedHashes.HashNotApproved.selector, address(this), hash));
         h.consume(address(this), hash);
+    }
+}
+
+// solhint-disable gas-small-strings
+string constant OUTER_STRUCT_DEF = "Outer(Inner inner,uint256 y)";
+string constant INNER_STRUCT_DEF = "Inner(address x)";
+// solhint-enable gas-small-strings
+// Referenced definitions sorted by name: `Inner` < `Outer` < `WrapperAndAppData`.
+bytes32 constant NESTED_PARAMS_TYPE_HASH = keccak256(abi.encodePacked(OUTER_STRUCT_DEF, INNER_STRUCT_DEF));
+
+/// @dev The envelope definition built around `Outer`.
+function nestedEnvelopeDef() pure returns (string memory) {
+    return CowAuthLibrary.wrapperAndAppDataTypeDef("Outer");
+}
+
+/// @dev The envelope type hash: its definition followed by those of `Inner` and `Outer`.
+function nestedEnvelopeTypeHash() pure returns (bytes32) {
+    return keccak256(abi.encodePacked(nestedEnvelopeDef(), INNER_STRUCT_DEF, OUTER_STRUCT_DEF));
+}
+
+/// @dev The `Order` type hash: its definition followed by those of `Inner`, `Outer` and `WrapperAndAppData`.
+function nestedOrderTypeHash() pure returns (bytes32) {
+    return keccak256(
+        abi.encodePacked(
+            CowAuthLibrary.SETTLEMENT_ORDER_TYPE_STRING, INNER_STRUCT_DEF, OUTER_STRUCT_DEF, nestedEnvelopeDef()
+        )
+    );
+}
+
+/// @dev An auth wrapper whose params struct `Outer` references another struct, `Inner`, to test how an
+///      implementation prepares its type hashes. Only the type hashes are exercised.
+contract NestedAuthWrapper is CowAuthWrapper {
+    constructor(ICowSettlement settlement)
+        CowAuthWrapper(
+            "Nested", "1", nestedOrderTypeHash(), nestedEnvelopeTypeHash(), NESTED_PARAMS_TYPE_HASH, settlement
+        )
+    {} // solhint-disable-line no-empty-blocks
+
+    function name() external pure returns (string memory) {
+        return "Nested";
+    }
+
+    function validateWrapperData(bytes calldata) external pure override {} // solhint-disable-line no-empty-blocks
+
+    function _authedWrap(bytes calldata settleData, bytes calldata, bytes calldata remaining) internal override {
+        _next(settleData, remaining);
+    }
+
+    function _wrapperEncodeData(bytes calldata wrapperData) internal pure override returns (bytes memory) {
+        return wrapperData;
+    }
+
+    function _authorizingOwner(bytes calldata, bytes calldata) internal pure override returns (address) {
+        return address(0);
     }
 }
 

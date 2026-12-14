@@ -52,6 +52,14 @@ library CowAuthLibrary {
     uint256 internal constant SIGNATURE_OFFSET = 416;
     /// @dev Offset of the wrapper-specific params in the wrapper data: `SIGNATURE_OFFSET + SIGNATURE_LENGTH`.
     uint256 internal constant WRAPPER_PARAMS_OFFSET = 481;
+
+    /// @notice Builds the EIP-712 definition of the `WrapperAndAppData` envelope around a wrapper's params type.
+    /// @param paramsTypeName The type name of the wrapper's params struct, e.g. `WrapperParams`
+    /// @return The string `WrapperAndAppData(bytes32 nestedAppData,<paramsTypeName> wrapperData)`
+    function wrapperAndAppDataTypeDef(string memory paramsTypeName) internal pure returns (string memory) {
+        // solhint-disable-next-line gas-small-strings
+        return string.concat("WrapperAndAppData(bytes32 nestedAppData,", paramsTypeName, " wrapperData)");
+    }
 }
 
 /// @title CoW Auth Wrapper Interface
