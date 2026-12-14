@@ -23,12 +23,6 @@ string constant WRAPPER_AND_APP_DATA_STRUCT_DEF = "WrapperAndAppData(bytes32 nes
 // Here that is just `WrapperParams`.
 string constant WRAPPER_PARAMS_STRUCT_DEF = "WrapperParams(address target,uint128 amount,string label)";
 
-// Type hash of the WrapperAndAppData envelope (including its referenced sub-type). Its effectively the concatenation of
-// WRAPPER_PARAMS_TYPE_HASH and WRAPPER_AND_DATA_STRUCT_DEF
-bytes32 constant WRAPPER_AND_APP_DATA_TYPE_HASH = keccak256(
-    "WrapperAndAppData(bytes32 nestedAppData,WrapperParams wrapperData)WrapperParams(address target,uint128 amount,string label)"
-);
-
 // solhint-enable gas-small-strings
 
 // Human readable name of this wrapper, used both as `name()` and as the EIP-712 domain name users see when signing.
