@@ -1,7 +1,7 @@
 # CoW Auth Wrapper (`CowAuthWrapper`)
 
 [`src/CowAuthWrapper.sol`](../src/CowAuthWrapper.sol) is extension of 
-[CoW Protocol Atomic Bundles](https://docs.cow.fi/cow-protocol/reference/contracts/periphery/wrapper) whose wrapper data is **authorized by the user**, removing the necessity to trust the solver on supplied parameters. [`src/examples/BasicAuthWrapper.sol`](../src/examples/BasicAuthWrapper.sol) is a minimal
+[CoW Protocol Atomic Bundles](https://docs.cow.fi/cow-protocol/reference/contracts/periphery/wrapper) whose *full* wrapper data is **authorized by the user**, removing the necessity to trust the solver on supplied parameters. [`src/examples/BasicAuthWrapper.sol`](../src/examples/BasicAuthWrapper.sol) is a minimal
 concrete example.
 
 ## What it does
@@ -12,8 +12,9 @@ the address to send the proceeds of an operation, the solver could replace with 
 of the receiver. Therefore, a plain wrapper cannot rely on wrapper data if it leads to any significant funds being at risk.
 
 `CowAuthWrapper` is designed to remove this issue. The user's CoW order commits to the `wrapperData` as part of the signature
-normally used to create the CoW Protocol Order. As part of using the `CowAuthWrapper` as a base contract, many of the necessary
-security checks are already covered:
+normally used to create the CoW Protocol Order. The entire `wrapperData` is covered by the signature to ensure there is no possibility
+of accidentally using unauthorized data, and to allow for CoW order `appData` to be linked back to the supplied `wrapperData`. 
+By using `CowAuthWrapper` as a base contract, many of the necessary security checks are already covered:
 
 - the parameters the solver passed are exactly the ones committed in the order
 - the signature of the order is correct
@@ -28,7 +29,7 @@ Use a `CowAuthWrapper` when the parameters of a wrapper are sensitive and cannot
 solver. For example, if your wrapper must act directly upon users funds or on the account of a user.
 
 Use a plain `CowWrapper` (see [`src/examples/EmptyWrapper.sol`](../src/examples/EmptyWrapper.sol)) when any solver-supplied wrapper data is
-harmless. A good example of this is a Flash Loan wrapper. It is simpler and cheaper.
+harmless. A good example of this is a Flash Loan wrapper, where the funds that are provided must be returned to the wrapper anyway. It is simpler and cheaper.
 
 ## How it works
 
@@ -51,10 +52,10 @@ The general flow is:
      `_authorizingOwner`. A 65-byte ECDSA signature `[r ‖ s ‖ v]` must recover to that account, and the
      account must not have revoked the digest. If `v == 0`, the account must instead have pre-approved
      the digest with `setPreApprovedHash`.
-   - It records the order in transient storage, keyed by the settlement digest, and reads the order's
+   - It records the order in transient storage, keyed by the settlement digest and expected order owner, and reads the order's
      current `filledAmount`.
-3. `_wrap` calls your `_authedWrap(settleData, wrapperParams, remainingWrapperData)`. This is where the
-   concrete wrapper's logic runs. It must call `_next` to continue the chain and, eventually, call
+3. `_wrap` calls `_authedWrap(settleData, wrapperParams, remainingWrapperData)` in the implementation. This is where the
+   concrete wrapper's logic runs. Corresponding to other wrappers, `_next` must be called to continue the chain and, eventually, call
    `settle`.
 4. During `settle`, the settlement calls `isValidSignature(settlementDigest, …)` on the order owner. It
    returns the EIP-1271 magic value only if `_wrap` recorded that exact digest in this transaction.
@@ -75,9 +76,9 @@ The wrapper's own `wrapperData` has this layout:
 Because the wrapper digest uses a distinct domain separator, a signature for an auth-wrapped order can't
 be replayed as a plain CoW order, and vice versa. The domain's `name` and `version` are chosen by the
 concrete wrapper (readable through EIP-5267 `eip712Domain()`), so the user's wallet shows which wrapper they
-are signing for. As long as the concrete wrapper supplies type hashes built in EIP-712 canonical order
-(referenced types sorted alphabetically by name), a standard wallet's `eth_signTypedData_v4` produces exactly the wrapper digest,
-and the user sees the wrapper params in the signing prompt rather than an opaque hash.
+are signing for. As long as the concrete wrapper supplies type hashes built in EIP-712 canonical order, a standard wallet's 
+`eth_signTypedData_v4` produces exactly the wrapper digest, and the user sees the complete wrapper params in the signing prompt with zero
+opaque data or hash.
 
 Backends can detect an auth wrapper with
 `IERC165(wrapper).supportsInterface(type(ICowAuthWrapper).interfaceId)`, then use the
@@ -122,20 +123,13 @@ Inherit from `CowAuthWrapper` and provide:
     `Order` struct whose `appData` is the envelope, of the envelope
     `WrapperAndAppData(bytes32 nestedAppData,<YourParamsType> wrapperData)`, and of your params struct. Each is the
     `keccak256` of the struct's definition followed by the definitions of every struct type it references, directly
-    or not, sorted by name. For `Order`, start from `CowAuthLibrary.SETTLEMENT_ORDER_TYPE_STRING`. Build the envelope
-    definition with `CowAuthLibrary.wrapperAndAppDataTypeDef("<YourParamsType>")` rather than writing it out: its
-    shape is fixed by how the base contract hashes it. A function call can't initialize a constant, so compute the
-    two type hashes that include the envelope in private pure functions called in the constructor arguments, and
-    keep the params type hash a constant, as [`BasicAuthWrapper`](../src/examples/BasicAuthWrapper.sol) does.
-    The constructor doesn't check them. A wrong one doesn't put funds at risk, but no order through the wrapper
-    can ever be filled: check them in your tests against `vm.eip712HashType`. Don't name your constants like the
-    inherited immutables (e.g. `WRAPPER_PARAMS_TYPE_HASH`): inside your contract those names refer to the
-    immutables, which are still zero while the constructor arguments are evaluated.
+    or not, sorted by name.  The constructor doesn't check them. A wrong one doesn't put funds at risk, but orders
+    won't be able to be decoded in the wallet. For validation your tests should check them with `vm.eip712HashType`.
 - **`_authorizingOwner(orderData, params)`**: the account whose signature or pre-approval should be signing the
   order. It's OK for this value to be supplied as part of the signed `wrapperData`.
 - **`_authedWrap(settleData, params, remaining)`**: your logic. It must call `_next(settleData, remaining)`.
 - **`validateWrapperData`** and **`name`**, as for any `CowWrapper`.
-- **`_wrapperEncodeData(params)`**: returns the EIP-712 `encodeData` of your params, **without** the type
+- **`_wrapperEncodeData(params)`**: returns the EIP-712 `encodeData` of your params, *without* the type
   hash.
 - Optionally, **`_settlementOrderOwner`**: override it if the CoW order owner isn't the wrapper itself,
   e.g. a smart account that forwards `isValidSignature` to the wrapper. This is the contract that the Settlement
@@ -147,9 +141,8 @@ Inherit from `CowAuthWrapper` and provide:
 `_wrapperEncodeData` transforms the raw wrapper params into their EIP-712
 [`encodeData`](https://eips.ethereum.org/EIPS/eip-712#definition-of-encodedata).
 
-**If your params only have atomic fields** (`address`, `bool`, `uintN`, `intN`, `bytesN`; no `string`,
-`bytes`, arrays or nested structs), their `abi.encode` already is their `encodeData`, so you can return the raw
-params unchanged:
+**If your params only have atomic fields** (no `string`, `bytes`, arrays or nested structs), 
+their `abi.encode` already is their `encodeData`, so you can return the raw params unchanged:
 
 ```solidity
 // wrapperData = abi.encode(target, amount)
@@ -158,7 +151,7 @@ function _wrapperEncodeData(bytes calldata wrapperData) internal pure override r
 }
 ```
 
-**If your params have other fields**, decode them and re-encode them with each `string`, `bytes`, array or
+**Otherwise**, decode them and re-encode them with each `string`, `bytes`, array or
 nested struct replaced by its hash. As an example, [`BasicAuthWrapper`](../src/examples/BasicAuthWrapper.sol)
 has a field `string label`, so we need to re-encode:
 
@@ -173,12 +166,12 @@ function _wrapperEncodeData(bytes calldata wrapperData) internal pure override r
 > [!WARNING]
 > `_wrapperEncodeData` must cover **all** of the data it receives. Each byte has to either be passed through
 > unchanged or be folded into a hash (the `hashStruct` of a nested struct, or the `keccak256` of a dynamic
-> value) that is part of the returned encoding. If any of the params is left out, a solver can change it without
-> invalidating the signature.
+> value) that is part of the returned encoding. If any of the params is left out, it invalidates the appData format
+> used by the CoW auction, and a solver can change any affected data without invalidating the signature.
 
 ## Funding the order
 
-The settlement pulls the sell tokens from the order owner, and the order owner needs to be able to operate via EIP-1271--aka through a contract. So the user's funds have to reach that contract somehow. There are two currently known ways to do this.
+The settlement pulls the sell tokens from the order owner, and the order owner needs to be able to operate via EIP-1271--aka through a contract. The user's funds have to reach that contract somehow. There are two currently known ways to do this.
 
 ### 1. The wrapper pulls the user's funds
 
@@ -225,4 +218,4 @@ that one of its authorizing owners signs can spend everything the order owner ho
   as consumed. This cancels the order whether it was pre-approved or ECDSA-signed, and it can never be
   approved again, even by the owner.
 - **`settleData` is still unverified**. While the order digest supplied by the settlement program in
-  `isValidSignature` is checked, the settle data itself is not.
+  `isValidSignature` is checked, the settle data itself is not and could be manipulated during the execution chain by a solver.
