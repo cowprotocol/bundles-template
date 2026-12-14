@@ -155,6 +155,7 @@ function _wrapperSigningData(bytes calldata wrapperData) internal pure override 
 }
 ```
 
+More in general, complex types should be encoded according to the definition of `hashStruct` in [ERC-712](https://eips.ethereum.org/EIPS/eip-712#definition-of-hashstruct),
 > [!WARNING]
 > `_wrapperSigningData` must cover **all** of the data it receives. Each byte has to either be passed through
 > unchanged or be folded into a hash (the `hashStruct` of a nested struct, or the `keccak256` of a dynamic
