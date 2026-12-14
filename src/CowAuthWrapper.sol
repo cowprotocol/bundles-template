@@ -17,15 +17,6 @@ library CowAuthLibrary {
     // EIP-712 type strings are inherently longer than 32 bytes.
     // solhint-disable gas-small-strings
 
-    /// @dev The two-part commitment an auth-wrapped order carries. `hashStruct(WrapperAndAppData)` is the
-    ///      `orderAppData`
-    struct WrapperAndAppData {
-        /// The ordinary hash of the CoW appData JSON
-        bytes32 nestedAppData;
-        /// `hashStruct` of the wrapper's params structure
-        bytes32 wrapperData;
-    }
-
     /// @dev Canonical CoW `Order` type hash.
     bytes32 internal constant ORDER_TYPE_HASH = keccak256(
         "Order(address sellToken,address buyToken,address receiver,uint256 sellAmount,uint256 buyAmount,uint32 validTo,bytes32 appData,uint256 feeAmount,string kind,bool partiallyFillable,string sellTokenBalance,string buyTokenBalance)"
