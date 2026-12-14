@@ -5,7 +5,7 @@ pragma solidity ^0.8;
 import {Test} from "forge-std/Test.sol";
 import {IERC1271} from "openzeppelin-contracts/contracts/interfaces/IERC1271.sol";
 import {IERC165} from "openzeppelin-contracts/contracts/utils/introspection/IERC165.sol";
-import {CowAuthWrapper, ICowAuthWrapper} from "src/CowAuthWrapper.sol";
+import {CowAuthLibrary, CowAuthWrapper, ICowAuthWrapper} from "src/CowAuthWrapper.sol";
 import {ICowSettlement} from "src/CowWrapper.sol";
 import {PreApprovedHashes} from "src/PreApprovedHashes.sol";
 import {BasicAuthWrapper, WrapperParams} from "src/examples/BasicAuthWrapper.sol";
@@ -48,14 +48,19 @@ contract CowAuthWrapperUnitTest is Test {
     function test_validateWrapperData_acceptsWellFormedData() public view {
         WrapperParams memory params = WrapperParams({target: address(0xABCD), amount: 1, label: "ok"});
         // nestedAppData(32) ‖ orderData(384) ‖ signature(65) ‖ abi.encode(params)
-        bytes memory data = abi.encodePacked(bytes32("nested"), new bytes(384), new bytes(65), abi.encode(params));
+        bytes memory data = abi.encodePacked(
+            bytes32("nested"),
+            new bytes(CowAuthLibrary.ORDER_DATA_LENGTH),
+            new bytes(CowAuthLibrary.SIGNATURE_LENGTH),
+            abi.encode(params)
+        );
         wrapper.validateWrapperData(data); // must not revert
     }
 
     function test_validateWrapperData_revertsWhenTooShort() public {
-        bytes memory tooShort = new bytes(480);
+        bytes memory tooShort = new bytes(CowAuthLibrary.WRAPPER_PARAMS_OFFSET - 1);
         vm.expectRevert(abi.encodeWithSelector(CowAuthWrapper.InvalidWrapperData.selector, tooShort));
-        wrapper.validateWrapperData(tooShort); // < 32 + 384 + 65
+        wrapper.validateWrapperData(tooShort);
     }
 
     // -----------------------------------------------------------------------
