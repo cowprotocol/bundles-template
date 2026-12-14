@@ -102,7 +102,12 @@ contract MockGPv2Settlement is ICowSettlement {
     function _orderDigest(address sellToken, address buyToken, Trade calldata trade) internal view returns (bytes32) {
         // Encoded in two parts to stay within the stack limit; the concatenation is the EIP-712 `encodeData`.
         bytes memory head = abi.encode(
-            CowAuthLibrary.ORDER_TYPE_HASH, sellToken, buyToken, trade.receiver, trade.sellAmount, trade.buyAmount
+            CowAuthLibrary.SETTLEMENT_ORDER_TYPE_HASH,
+            sellToken,
+            buyToken,
+            trade.receiver,
+            trade.sellAmount,
+            trade.buyAmount
         );
         bytes memory tail =
             abi.encode(trade.validTo, trade.appData, trade.feeAmount, KIND_SELL, false, BALANCE_ERC20, BALANCE_ERC20);

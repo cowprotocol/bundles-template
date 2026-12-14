@@ -86,7 +86,7 @@ contract CowAuthWrapperDigestCollisionTest is Test {
         wrapper.wrappedSettle(_settleData(trades), _chained(wrapperData));
 
         bytes32 settlementOrderDigest =
-            _orderDigest(wrapper.SETTLEMENT_DOMAIN_SEPARATOR(), CowAuthLibrary.ORDER_TYPE_HASH, orderData);
+            _orderDigest(wrapper.SETTLEMENT_DOMAIN_SEPARATOR(), CowAuthLibrary.SETTLEMENT_ORDER_TYPE_HASH, orderData);
         assertEq(
             settlement.filledAmount(abi.encodePacked(settlementOrderDigest, address(attackerProxy), validTo)),
             SELL_AMOUNT
@@ -107,7 +107,7 @@ contract CowAuthWrapperDigestCollisionTest is Test {
         // The victim's proxy forwards `isValidSignature` to the wrapper, which only committed the order for the
         // attacker's proxy, so the settlement rejects the victim's trade.
         bytes32 settlementOrderDigest =
-            _orderDigest(wrapper.SETTLEMENT_DOMAIN_SEPARATOR(), CowAuthLibrary.ORDER_TYPE_HASH, orderData);
+            _orderDigest(wrapper.SETTLEMENT_DOMAIN_SEPARATOR(), CowAuthLibrary.SETTLEMENT_ORDER_TYPE_HASH, orderData);
         vm.expectRevert(abi.encodeWithSelector(CowAuthWrapper.UnknownOrder.selector, settlementOrderDigest));
         wrapper.wrappedSettle(_settleData(trades), _chained(wrapperData));
     }

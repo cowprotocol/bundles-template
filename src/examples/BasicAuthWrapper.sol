@@ -28,7 +28,9 @@ bytes32 constant WRAPPER_PARAMS_STRUCT_TYPE_HASH = keccak256(bytes(WRAPPER_PARAM
 bytes32 constant WRAPPER_AND_APP_DATA_STRUCT_TYPE_HASH =
     keccak256(abi.encodePacked(WRAPPER_AND_APP_DATA_STRUCT_DEF, WRAPPER_PARAMS_STRUCT_DEF));
 bytes32 constant ORDER_STRUCT_TYPE_HASH = keccak256(
-    abi.encodePacked(CowAuthLibrary.ORDER_TYPE_STRING, WRAPPER_AND_APP_DATA_STRUCT_DEF, WRAPPER_PARAMS_STRUCT_DEF)
+    abi.encodePacked(
+        CowAuthLibrary.SETTLEMENT_ORDER_TYPE_STRING, WRAPPER_AND_APP_DATA_STRUCT_DEF, WRAPPER_PARAMS_STRUCT_DEF
+    )
 );
 
 // Human readable name of this wrapper, used both as `name()` and as the EIP-712 domain name users see when signing.

@@ -18,14 +18,14 @@ library CowAuthLibrary {
     // solhint-disable gas-small-strings
 
     /// @dev Canonical CoW `Order` type hash.
-    bytes32 internal constant ORDER_TYPE_HASH = keccak256(
+    bytes32 internal constant SETTLEMENT_ORDER_TYPE_HASH = keccak256(
         "Order(address sellToken,address buyToken,address receiver,uint256 sellAmount,uint256 buyAmount,uint32 validTo,bytes32 appData,uint256 feeAmount,string kind,bool partiallyFillable,string sellTokenBalance,string buyTokenBalance)"
     );
 
     /// @dev The EIP-712 definition of the `Order` struct whose `appData` is a `WrapperAndAppData` envelope. The
     ///      `ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH` of a wrapper is the keccak256 of this definition followed by
     ///      the definitions of `WrapperAndAppData` and of every struct type it references, sorted by name.
-    string internal constant ORDER_TYPE_STRING =
+    string internal constant SETTLEMENT_ORDER_TYPE_STRING =
         "Order(address sellToken,address buyToken,address receiver,uint256 sellAmount,uint256 buyAmount,uint32 validTo,WrapperAndAppData wrapperAndAppData,uint256 feeAmount,string kind,bool partiallyFillable,string sellTokenBalance,string buyTokenBalance)";
 
     // solhint-enable gas-small-strings
@@ -94,16 +94,10 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     /// @param domainName The EIP-712 domain `name` of this wrapper, shown to users in their wallet when signing.
     ///        It should identify the concrete wrapper, e.g. `"My Lending Wrapper"`.
     /// @param domainVersion The EIP-712 domain `version` of this wrapper, e.g. `"1"`
-    /// @param orderTypeHash The EIP-712 type hash of the `Order` struct whose `appData` is a `WrapperAndAppData`
-    ///        envelope: the keccak256 of `CowAuthLibrary.ORDER_TYPE_STRING`, followed by the definitions of
-    ///        `WrapperAndAppData` and of every struct type it references, directly or not, sorted by name.
-    /// @param wrapperAndAppDataTypeHash The EIP-712 type hash of the `WrapperAndAppData` envelope: the keccak256 of
-    ///        `"WrapperAndAppData(bytes32 nestedAppData,<ParamsType> <name>)"`, where the concrete wrapper's own
-    ///        params struct is the second field, followed by the definitions of every struct type it references,
-    ///        directly or not, sorted by name.
-    /// @param wrapperParamsTypeHash The EIP-712 type hash of the wrapper's params struct: the keccak256 of its
-    ///        definition followed by the definitions of every struct type it references, directly or not, sorted
-    ///        by name.
+    /// @param orderPlusWrapperAndAppDataTypeHash The EIP-712 type hash of the `Order` struct whose `appData` is a `WrapperAndAppData`
+    ///        envelope
+    /// @param wrapperAndAppDataTypeHash The EIP-712 type hash of the `WrapperAndAppData` envelope
+    /// @param wrapperParamsTypeHash The EIP-712 type hash of the wrapper's params struct
     /// @param settlement The CoW settlement contract
     /// @dev Implementations should supply the domain and type hashes from constants. settlement is supplied by
     ///      the deployer of the contract. The type hashes are not checked here: a wrong one makes every order
@@ -111,14 +105,14 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     constructor(
         string memory domainName,
         string memory domainVersion,
-        bytes32 orderTypeHash,
+        bytes32 orderPlusWrapperAndAppDataTypeHash,
         bytes32 wrapperAndAppDataTypeHash,
         bytes32 wrapperParamsTypeHash,
         ICowSettlement settlement
     ) CowWrapper(settlement) EIP712(domainName, domainVersion) {
         WRAPPER_DOMAIN_SEPARATOR = _domainSeparatorV4();
         SETTLEMENT_DOMAIN_SEPARATOR = SETTLEMENT.domainSeparator();
-        ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH = orderTypeHash;
+        ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH = orderPlusWrapperAndAppDataTypeHash;
         WRAPPER_AND_APP_DATA_TYPE_HASH = wrapperAndAppDataTypeHash;
         WRAPPER_PARAMS_TYPE_HASH = wrapperParamsTypeHash;
     }
@@ -320,7 +314,7 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     {
         // Copy the calldata order data into memory so we can prefix the EIP-712 type hash in place.
         bytes memory orderDataMem = orderData;
-        bytes32 settlementTypeHash = CowAuthLibrary.ORDER_TYPE_HASH;
+        bytes32 settlementTypeHash = CowAuthLibrary.SETTLEMENT_ORDER_TYPE_HASH;
         bytes32 wrapperTypeHash = ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH;
         bytes32 settlementStructHash;
         bytes32 wrapperStructHash;
