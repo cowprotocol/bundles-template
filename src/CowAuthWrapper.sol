@@ -14,11 +14,6 @@ import {IERC165} from "openzeppelin-contracts/contracts/utils/introspection/IERC
 /// @author CoW Foundation
 /// @notice EIP-712 helpers shared by auth wrappers
 library CowAuthLibrary {
-    /// @dev An EIP-712 type definition has no type name, i.e. it does not contain `Name(` with a non-empty `Name`.
-    error InvalidTypeDefinition(string typeDef);
-    /// @dev Two referenced EIP-712 type definitions share the same type name.
-    error DuplicateTypeName(string typeDef);
-
     // EIP-712 type strings are inherently longer than 32 bytes.
     // solhint-disable gas-small-strings
 
@@ -36,84 +31,13 @@ library CowAuthLibrary {
         "Order(address sellToken,address buyToken,address receiver,uint256 sellAmount,uint256 buyAmount,uint32 validTo,bytes32 appData,uint256 feeAmount,string kind,bool partiallyFillable,string sellTokenBalance,string buyTokenBalance)"
     );
 
-    /// @dev The EIP-712 `Order` struct definition
+    /// @dev The EIP-712 definition of the `Order` struct whose `appData` is a `WrapperAndAppData` envelope. The
+    ///      `ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH` of a wrapper is the keccak256 of this definition followed by
+    ///      the definitions of `WrapperAndAppData` and of every struct type it references, sorted by name.
     string internal constant ORDER_TYPE_STRING =
         "Order(address sellToken,address buyToken,address receiver,uint256 sellAmount,uint256 buyAmount,uint32 validTo,WrapperAndAppData wrapperAndAppData,uint256 feeAmount,string kind,bool partiallyFillable,string sellTokenBalance,string buyTokenBalance)";
 
     // solhint-enable gas-small-strings
-
-    /// @notice Builds an EIP-712 `encodeType` string: the primary type definition followed by every referenced
-    ///         type definition, sorted alphabetically by type name as EIP-712 requires.
-    /// @dev Sorts `referencedTypeDefs` in place. Reverts if a definition has no type name, or if two
-    ///      referenced definitions share a type name.
-    ///      See <https://eips.ethereum.org/EIPS/eip-712#definition-of-encodetype>.
-    /// @param primaryTypeDef The definition of the primary type, e.g. `Order(...)`
-    /// @param referencedTypeDefs The definitions of all types referenced (directly or not) by the primary type,
-    ///        in any order
-    /// @return encoded The canonical EIP-712 type encoding, whose keccak256 is the primary type's type hash
-    function encodeType(string memory primaryTypeDef, string[] memory referencedTypeDefs)
-        internal
-        pure
-        returns (bytes memory encoded)
-    {
-        uint256 count = referencedTypeDefs.length;
-        bytes[] memory names = new bytes[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            names[i] = typeName(referencedTypeDefs[i]);
-        }
-
-        // Insertion sort by type name: the list is short and this only runs at deployment.
-        for (uint256 i = 1; i < count; ++i) {
-            bytes memory currentName = names[i];
-            string memory currentDef = referencedTypeDefs[i];
-            uint256 j = i;
-            while (j > 0 && _lessThan(currentName, names[j - 1])) {
-                names[j] = names[j - 1];
-                referencedTypeDefs[j] = referencedTypeDefs[j - 1];
-                --j;
-            }
-            names[j] = currentName;
-            referencedTypeDefs[j] = currentDef;
-        }
-
-        encoded = bytes(primaryTypeDef);
-        for (uint256 i = 0; i < count; ++i) {
-            // Deployment-time validation of constant type definitions.
-            // forge-lint: disable-next-line(require-revert-in-loop)
-            require(i == 0 || _lessThan(names[i - 1], names[i]), DuplicateTypeName(referencedTypeDefs[i]));
-            encoded = bytes.concat(encoded, bytes(referencedTypeDefs[i]));
-        }
-    }
-
-    /// @notice Extracts the type name from an EIP-712 type definition, i.e. everything before the first `(`.
-    /// @param typeDef An EIP-712 type definition, e.g. `Mail(address to,string contents)`
-    /// @return name The type name, e.g. `Mail`
-    function typeName(string memory typeDef) internal pure returns (bytes memory name) {
-        bytes memory def = bytes(typeDef);
-        uint256 length = 0;
-        while (length < def.length && def[length] != "(") {
-            ++length;
-        }
-        // Deployment-time validation of constant type definitions.
-        // forge-lint: disable-next-line(require-revert-in-loop)
-        require(length != 0 && length != def.length, InvalidTypeDefinition(typeDef));
-
-        name = new bytes(length);
-        for (uint256 i = 0; i < length; ++i) {
-            name[i] = def[i];
-        }
-    }
-
-    /// @dev Strict byte-wise lexicographic comparison, matching how EIP-712 tooling sorts ASCII type names.
-    function _lessThan(bytes memory a, bytes memory b) private pure returns (bool) {
-        uint256 minLength = a.length < b.length ? a.length : b.length;
-        for (uint256 i = 0; i < minLength; ++i) {
-            if (a[i] != b[i]) {
-                return a[i] < b[i];
-            }
-        }
-        return a.length < b.length;
-    }
 }
 
 /// @title CoW Auth Wrapper Interface
@@ -123,6 +47,9 @@ library CowAuthLibrary {
 interface ICowAuthWrapper is IERC1271, IERC5267 {
     /// @notice The EIP-712 domain separator of this wrapper, used for the wrapper order digest
     function WRAPPER_DOMAIN_SEPARATOR() external view returns (bytes32);
+
+    /// @notice The EIP-712 type hash of the wrapper's params struct (including referenced types)
+    function WRAPPER_PARAMS_TYPE_HASH() external view returns (bytes32);
 
     /// @notice The EIP-712 type hash of the `WrapperAndAppData` envelope (including referenced types)
     function WRAPPER_AND_APP_DATA_TYPE_HASH() external view returns (bytes32);
@@ -169,43 +96,40 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     bytes32 public immutable ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH;
     /// @notice The EIP-712 type hash of the `WrapperAndAppData` envelope (including referenced types)
     bytes32 public immutable WRAPPER_AND_APP_DATA_TYPE_HASH;
+    /// @notice The EIP-712 type hash of the wrapper's params struct (including referenced types)
+    bytes32 public immutable WRAPPER_PARAMS_TYPE_HASH;
 
     /// @notice Builds the EIP-712 domain separators and type hashes for this wrapper
     /// @param domainName The EIP-712 domain `name` of this wrapper, shown to users in their wallet when signing.
     ///        It should identify the concrete wrapper, e.g. `"My Lending Wrapper"`.
     /// @param domainVersion The EIP-712 domain `version` of this wrapper, e.g. `"1"`
-    /// @param wrapperStructDef The FULL EIP-712 definition of the `WrapperAndAppData` struct — i.e.
-    ///        `"WrapperAndAppData(bytes32 nestedAppData,<PrimaryParamsType> <name>)"` — where the concrete
-    ///        wrapper's own params struct is the second field. Example:
-    ///        `"WrapperAndAppData(bytes32 nestedAppData,MetaOrder metaOrder)"`.
-    /// @param referencedTypeDefs The definitions of every struct type referenced by `wrapperStructDef`, directly
-    ///        or not, one per entry and in any order: they are sorted here into EIP-712 canonical order.
-    ///        Example: `["SafeTx(...)", "MetaOrder(...)"]`.
+    /// @param orderTypeHash The EIP-712 type hash of the `Order` struct whose `appData` is a `WrapperAndAppData`
+    ///        envelope: the keccak256 of `CowAuthLibrary.ORDER_TYPE_STRING`, followed by the definitions of
+    ///        `WrapperAndAppData` and of every struct type it references, directly or not, sorted by name.
+    /// @param wrapperAndAppDataTypeHash The EIP-712 type hash of the `WrapperAndAppData` envelope: the keccak256 of
+    ///        `"WrapperAndAppData(bytes32 nestedAppData,<ParamsType> <name>)"`, where the concrete wrapper's own
+    ///        params struct is the second field, followed by the definitions of every struct type it references,
+    ///        directly or not, sorted by name.
+    /// @param wrapperParamsTypeHash The EIP-712 type hash of the wrapper's params struct: the keccak256 of its
+    ///        definition followed by the definitions of every struct type it references, directly or not, sorted
+    ///        by name.
     /// @param settlement The CoW settlement contract
-    /// @dev Implementations should supply the domain and type definitions from constants. settlement is
-    /// supplied by the deployer of the contract.
+    /// @dev Implementations should supply the domain and type hashes from constants. settlement is supplied by
+    ///      the deployer of the contract. The type hashes are not checked here: a wrong one makes every order
+    ///      through the wrapper fail to validate, so check them in tests against `vm.eip712HashType`.
     constructor(
         string memory domainName,
         string memory domainVersion,
-        string memory wrapperStructDef,
-        string[] memory referencedTypeDefs,
+        bytes32 orderTypeHash,
+        bytes32 wrapperAndAppDataTypeHash,
+        bytes32 wrapperParamsTypeHash,
         ICowSettlement settlement
     ) CowWrapper(settlement) EIP712(domainName, domainVersion) {
         WRAPPER_DOMAIN_SEPARATOR = _domainSeparatorV4();
-
         SETTLEMENT_DOMAIN_SEPARATOR = SETTLEMENT.domainSeparator();
-
-        // The `Order` type references `WrapperAndAppData` as well as all of its referenced types.
-        uint256 referencedCount = referencedTypeDefs.length;
-        string[] memory orderReferencedTypeDefs = new string[](referencedCount + 1);
-        for (uint256 i = 0; i < referencedCount; ++i) {
-            orderReferencedTypeDefs[i] = referencedTypeDefs[i];
-        }
-        orderReferencedTypeDefs[referencedCount] = wrapperStructDef;
-
-        ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH =
-            keccak256(CowAuthLibrary.encodeType(CowAuthLibrary.ORDER_TYPE_STRING, orderReferencedTypeDefs));
-        WRAPPER_AND_APP_DATA_TYPE_HASH = keccak256(CowAuthLibrary.encodeType(wrapperStructDef, referencedTypeDefs));
+        ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH = orderTypeHash;
+        WRAPPER_AND_APP_DATA_TYPE_HASH = wrapperAndAppDataTypeHash;
+        WRAPPER_PARAMS_TYPE_HASH = wrapperParamsTypeHash;
     }
 
     /// @inheritdoc IERC165
@@ -323,13 +247,12 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     }
 
     /// @dev Hashes the `WrapperAndAppData` envelope into the `orderAppData`:
-    ///      keccak256(WRAPPER_AND_APP_DATA_TYPE_HASH ‖ nestedAppData ‖ keccak256(_wrapperSigningData(wrapperParams))).
+    ///      keccak256(WRAPPER_AND_APP_DATA_TYPE_HASH ‖ nestedAppData ‖ hashStruct(params)), where
+    ///      hashStruct(params) = keccak256(WRAPPER_PARAMS_TYPE_HASH ‖ _wrapperEncodeData(wrapperParams)).
     function _computeOrderAppData(bytes32 nestedAppData, bytes calldata wrapperParams) internal view returns (bytes32) {
-        return keccak256(
-            abi.encodePacked(
-                WRAPPER_AND_APP_DATA_TYPE_HASH, nestedAppData, keccak256(_wrapperSigningData(wrapperParams))
-            )
-        );
+        bytes32 wrapperParamsHash =
+            keccak256(abi.encodePacked(WRAPPER_PARAMS_TYPE_HASH, _wrapperEncodeData(wrapperParams)));
+        return keccak256(abi.encodePacked(WRAPPER_AND_APP_DATA_TYPE_HASH, nestedAppData, wrapperParamsHash));
     }
 
     /// @notice Supplied by implementation contracts to execute the payload of the wrapper.
@@ -341,15 +264,17 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
         internal
         virtual;
 
-    /// @notice Returns the effective EIP-712 data which should be supplied directly to EIP-712 `hashStruct()`.
-    /// @dev `keccak256` of the returned value MUST equal the EIP-712 `hashStruct` of the wrapper's nested
-    ///      data type, i.e. `keccak256(typeHash ‖ wrapperData)`'. Per EIP-712, `wrapperData` inlines static
-    ///      fields and replaces every dynamic value (string, bytes, array, sub-struct) with its keccak256
-    ///      hash. If the raw wrapperData contains no nested/dynamic properties, it is already in EIP-712
-    ///      encoded form (a type hash followed by static words) and can be directly returned unchanged.
+    /// @notice Returns the EIP-712 `encodeData` of the wrapper's params, i.e. what `hashStruct` hashes after the
+    ///         type hash: `hashStruct(params) = keccak256(WRAPPER_PARAMS_TYPE_HASH ‖ _wrapperEncodeData(params))`.
+    /// @dev Do NOT include the type hash: the base contract prefixes `WRAPPER_PARAMS_TYPE_HASH`. Per EIP-712,
+    ///      atomic fields (address, bool, uintN, intN, bytesN) are inlined as 32-byte words, and every string,
+    ///      bytes, array (fixed-size included) and nested struct is replaced by its hash. If the params have only
+    ///      atomic fields and are `abi.encode`d, the raw `wrapperData` already is the `encodeData` and can be
+    ///      returned unchanged.
+    ///      The returned value must cover all of `wrapperData`: any byte left out can be changed by the solver.
     /// @param wrapperData The raw wrapper-specific params
-    /// @return The EIP-712 hashStruct of the wrapper data.
-    function _wrapperSigningData(bytes calldata wrapperData) internal view virtual returns (bytes memory);
+    /// @return The EIP-712 `encodeData` of the params, without the type hash
+    function _wrapperEncodeData(bytes calldata wrapperData) internal view virtual returns (bytes memory);
 
     /// @notice Returns the account that must have authorized the order currently being wrapped
     function _authorizingOwner(

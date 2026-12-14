@@ -75,8 +75,8 @@ The wrapper's own `wrapperData` has this layout:
 Because the wrapper digest uses a distinct domain separator, a signature for an auth-wrapped order can't
 be replayed as a plain CoW order, and vice versa. The domain's `name` and `version` are chosen by the
 concrete wrapper (readable through EIP-5267 `eip712Domain()`), so the user's wallet shows which wrapper they
-are signing for. Because the type hashes are built in EIP-712 canonical order (referenced types sorted
-alphabetically by name), a standard wallet's `eth_signTypedData_v4` produces exactly the wrapper digest,
+are signing for. As long as the concrete wrapper supplies type hashes built in EIP-712 canonical order
+(referenced types sorted alphabetically by name), a standard wallet's `eth_signTypedData_v4` produces exactly the wrapper digest,
 and the user sees the wrapper params in the signing prompt rather than an opaque hash.
 
 Backends can detect an auth wrapper with
@@ -99,6 +99,7 @@ code whenever possible they are named `nestedAppDataHash` or `orderAppDataHash`.
 
   ```
   orderAppDataHash = keccak256(WRAPPER_AND_APP_DATA_TYPE_HASH ‖ nestedAppData ‖ hashStruct(wrapperParams))
+  hashStruct(wrapperParams) = keccak256(WRAPPER_PARAMS_TYPE_HASH ‖ _wrapperEncodeData(wrapperParams))
   ```
 
   `_wrap` recomputes it from `wrapperData` and requires the embedded order's `appData` field to match.
@@ -117,48 +118,57 @@ Inherit from `CowAuthWrapper` and provide:
 - **Constructor arguments**:
   - `domainName` and `domainVersion`: your wrapper's EIP-712 domain, shown to users when signing (e.g.
     the same value as `name()`, and `"1"`).
-  - `wrapperStructDef`: the full EIP-712 definition of the envelope with your params struct as its second
-    field (e.g. `WrapperAndAppData(bytes32 nestedAppData,WrapperParams wrapperData)`).
-  - `referencedTypeDefs`: an array with one entry per struct type that the envelope references, directly
-    or not (e.g. `["WrapperParams(address target,uint128 amount,string label)"]`). They can be in any order:
-    the constructor sorts them into EIP-712 canonical order. It reverts if two of them share a name.
+  - `orderTypeHash`, `wrapperAndAppDataTypeHash` and `wrapperParamsTypeHash`: the EIP-712 type hashes of the
+    `Order` struct whose `appData` is the envelope, of the envelope
+    `WrapperAndAppData(bytes32 nestedAppData,<YourParamsType> <name>)`, and of your params struct. Each is the
+    `keccak256` of the struct's definition followed by the definitions of every struct type it references, directly
+    or not, sorted by name. For `Order`, start from `CowAuthLibrary.ORDER_TYPE_STRING`. Prepare them as constants
+    next to your type definitions, as [`BasicAuthWrapper`](../src/examples/BasicAuthWrapper.sol) does.
+    The constructor doesn't check them. A wrong one doesn't put funds at risk, but no order through the wrapper
+    can ever be filled: check them in your tests against `vm.eip712HashType`. Don't name your constants like the
+    inherited immutables (e.g. `WRAPPER_PARAMS_TYPE_HASH`): inside your contract those names refer to the
+    immutables, which are still zero while the constructor arguments are evaluated.
 - **`_authorizingOwner(orderData, params)`**: the account whose signature or pre-approval should be signing the
   order. It's OK for this value to be supplied as part of the signed `wrapperData`.
 - **`_authedWrap(settleData, params, remaining)`**: your logic. It must call `_next(settleData, remaining)`.
 - **`validateWrapperData`** and **`name`**, as for any `CowWrapper`.
-- **`_wrapperSigningData(params)`**: returns the EIP-712 encoding of your params, whose `keccak256` is
-  their `hashStruct`. See the below section for more info.
+- **`_wrapperEncodeData(params)`**: returns the EIP-712 `encodeData` of your params, **without** the type
+  hash.
 - Optionally, **`_settlementOrderOwner`**: override it if the CoW order owner isn't the wrapper itself,
   e.g. a smart account that forwards `isValidSignature` to the wrapper. This is the contract that the Settlement
   will call to validate the EIP-1271. It is possible to create a situation that can let one user spend another user's funds: read
   [Security pitfall while using `_settlementOrderOwner`](#security-pitfall-while-using-_settlementorderowner) before overriding it.
 
-### Implementing `_wrapperSigningData`
+### Implementing `_wrapperEncodeData`
 
-`_wrapperSigningData` is used to transform the raw wrapper data into the EIP-712 compliant struct-to-hash.
+`_wrapperEncodeData` transforms the raw wrapper params into their EIP-712
+[`encodeData`](https://eips.ethereum.org/EIPS/eip-712#definition-of-encodedata).
 
-**If your params have no dynamic or nested fields (aka string, bytes, or some sub-structure)**, you can return the data of this function unchanged:
+**If your params only have atomic fields** (`address`, `bool`, `uintN`, `intN`, `bytesN`; no `string`,
+`bytes`, arrays or nested structs), their `abi.encode` already is their `encodeData`, so you can return the raw
+params unchanged:
 
 ```solidity
-// wrapperData = abi.encode(WRAPPER_PARAMS_TYPE_HASH, target, amount)
-function _wrapperSigningData(bytes calldata wrapperData) internal pure override returns (bytes memory) {
+// wrapperData = abi.encode(target, amount)
+function _wrapperEncodeData(bytes calldata wrapperData) internal pure override returns (bytes memory) {
     return wrapperData;
 }
 ```
 
-**If your params have dynamic fields**, decode them and re-encode them with each dynamic field replaced by its
-hash. As an example, [`BasicAuthWrapper`](../src/examples/BasicAuthWrapper.sol) has a field `string label`, so we need to re-encode:
+**If your params have other fields**, decode them and re-encode them with each `string`, `bytes`, array or
+nested struct replaced by its hash. As an example, [`BasicAuthWrapper`](../src/examples/BasicAuthWrapper.sol)
+has a field `string label`, so we need to re-encode:
 
 ```solidity
-function _wrapperSigningData(bytes calldata wrapperData) internal pure override returns (bytes memory) {
+function _wrapperEncodeData(bytes calldata wrapperData) internal pure override returns (bytes memory) {
     WrapperParams memory params = abi.decode(wrapperData, (WrapperParams));
-    return abi.encode(WRAPPER_PARAMS_TYPE_HASH, params.target, params.amount, keccak256(bytes(params.label)));
+    return abi.encode(params.target, params.amount, keccak256(bytes(params.label)));
 }
 ```
 
-More in general, complex types should be encoded according to the definition of `hashStruct` in [ERC-712](https://eips.ethereum.org/EIPS/eip-712#definition-of-hashstruct),
+
 > [!WARNING]
-> `_wrapperSigningData` must cover **all** of the data it receives. Each byte has to either be passed through
+> `_wrapperEncodeData` must cover **all** of the data it receives. Each byte has to either be passed through
 > unchanged or be folded into a hash (the `hashStruct` of a nested struct, or the `keccak256` of a dynamic
 > value) that is part of the returned encoding. If any of the params is left out, a solver can change it without
 > invalidating the signature.

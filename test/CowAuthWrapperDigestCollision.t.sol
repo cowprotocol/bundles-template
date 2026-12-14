@@ -7,10 +7,14 @@ import {IERC1271} from "openzeppelin-contracts/contracts/interfaces/IERC1271.sol
 import {ERC20Mock} from "openzeppelin-contracts/contracts/mocks/token/ERC20Mock.sol";
 import {CowAuthLibrary, CowAuthWrapper} from "src/CowAuthWrapper.sol";
 import {ICowSettlement} from "src/CowWrapper.sol";
-import {WRAPPER_PARAMS_TYPE_HASH, WrapperParams} from "src/examples/BasicAuthWrapper.sol";
+import {WrapperParams} from "src/examples/BasicAuthWrapper.sol";
 import {MockCowAuthentication} from "test/mocks/MockCowProtocol.sol";
 import {MockGPv2Settlement} from "test/mocks/MockGPv2Settlement.sol";
 import {ForwardingProxy, ProxyOwnedAuthWrapper} from "test/mocks/MockProxyOwnedAuthWrapper.sol";
+
+// EIP-712 type hash of `WrapperParams`, written out independently of the wrapper under test.
+// solhint-disable-next-line gas-small-strings
+bytes32 constant WRAPPER_PARAMS_TYPE_HASH = keccak256("WrapperParams(address target,uint128 amount,string label)");
 
 /// @notice Regression test for a settlement order digest collision. The digest doesn't include the
 ///         order owner, so if the commitment `_wrap` stores for `isValidSignature` were keyed by the digest only,

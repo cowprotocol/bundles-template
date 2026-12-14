@@ -7,9 +7,13 @@ import {IERC1271} from "openzeppelin-contracts/contracts/interfaces/IERC1271.sol
 import {CowAuthLibrary, CowAuthWrapper} from "src/CowAuthWrapper.sol";
 import {CowWrapper, ICowAuthentication, ICowSettlement, ICowWrapper} from "src/CowWrapper.sol";
 import {PreApprovedHashes} from "src/PreApprovedHashes.sol";
-import {BasicAuthWrapper, WRAPPER_PARAMS_TYPE_HASH, WrapperParams} from "src/examples/BasicAuthWrapper.sol";
+import {BasicAuthWrapper, WrapperParams} from "src/examples/BasicAuthWrapper.sol";
 import {MockCowAuthentication} from "test/mocks/MockCowProtocol.sol";
 import {ForwardingProxy, ProxyOwnedAuthWrapper} from "test/mocks/MockProxyOwnedAuthWrapper.sol";
+
+// EIP-712 type hash of `WrapperParams`, written out independently of the wrapper under test.
+// solhint-disable-next-line gas-small-strings
+bytes32 constant WRAPPER_PARAMS_TYPE_HASH = keccak256("WrapperParams(address target,uint128 amount,string label)");
 
 // ---------------------------------------------------------------------------
 // Test helpers
@@ -174,6 +178,7 @@ contract CowAuthWrapperTest is Test {
             vm.eip712HashType(string.concat(envelope, params)),
             "envelope type hash"
         );
+        assertEq(wrapper.WRAPPER_PARAMS_TYPE_HASH(), vm.eip712HashType(params), "params type hash");
     }
 
     /// @notice The digest a wallet computes for `eth_signTypedData_v4` on the full nested order must be the
@@ -592,7 +597,7 @@ contract CowAuthWrapperTest is Test {
         returns (bytes32 wrapperParamsHash, bytes32 orderAppData)
     {
         // wrapperParamsHash == hashStruct(WrapperParams): the dynamic `label` is replaced by its hash and
-        // the struct type hash is prefixed. Mirrors BasicAuthWrapper._wrapperSigningData.
+        // the struct type hash is prefixed. Mirrors CowAuthWrapper._computeOrderAppData.
         wrapperParamsHash = keccak256(
             abi.encode(WRAPPER_PARAMS_TYPE_HASH, params.target, params.amount, keccak256(bytes(params.label)))
         );

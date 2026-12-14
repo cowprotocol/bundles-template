@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 pragma solidity ^0.8;
 
-import {CowAuthWrapper} from "../CowAuthWrapper.sol";
+import {CowAuthLibrary, CowAuthWrapper} from "../CowAuthWrapper.sol";
 import {ICowSettlement} from "../CowWrapper.sol";
 
 struct WrapperParams {
@@ -12,18 +12,24 @@ struct WrapperParams {
 
 // solhint-disable gas-small-strings
 
-// EIP-712 type hash of the above WrapperParams structure.
-bytes32 constant WRAPPER_PARAMS_TYPE_HASH = keccak256("WrapperParams(address target,uint128 amount,string label)");
-
-// EIP-712 definition of the `WrapperAndAppData` envelope struct (up to and including its own closing
-// parentheses), passed to CowAuthWrapper as `wrapperStructDef`. Its second field references `WrapperParams`.
-string constant WRAPPER_AND_APP_DATA_STRUCT_DEF = "WrapperAndAppData(bytes32 nestedAppData,WrapperParams wrapperData)";
-
-// The referenced struct definitions the envelope depends on, passed to CowAuthWrapper as `referencedTypeDefs`.
-// Here that is just `WrapperParams`.
+// EIP-712 definition of the above WrapperParams structure.
 string constant WRAPPER_PARAMS_STRUCT_DEF = "WrapperParams(address target,uint128 amount,string label)";
 
+// EIP-712 definition of the `WrapperAndAppData` envelope struct. Its second field references `WrapperParams`.
+string constant WRAPPER_AND_APP_DATA_STRUCT_DEF = "WrapperAndAppData(bytes32 nestedAppData,WrapperParams wrapperData)";
+
 // solhint-enable gas-small-strings
+
+// The EIP-712 type hashes passed to CowAuthWrapper. Each is the keccak256 of a struct definition followed by the
+// definitions of the struct types it references, sorted by name (`WrapperAndAppData` sorts before `WrapperParams`).
+// They must not be named like the CowAuthWrapper immutables (e.g. `WRAPPER_PARAMS_TYPE_HASH`): inside the contract,
+// those names refer to the inherited immutables, which are still unset while the constructor arguments are evaluated.
+bytes32 constant WRAPPER_PARAMS_STRUCT_TYPE_HASH = keccak256(bytes(WRAPPER_PARAMS_STRUCT_DEF));
+bytes32 constant WRAPPER_AND_APP_DATA_STRUCT_TYPE_HASH =
+    keccak256(abi.encodePacked(WRAPPER_AND_APP_DATA_STRUCT_DEF, WRAPPER_PARAMS_STRUCT_DEF));
+bytes32 constant ORDER_STRUCT_TYPE_HASH = keccak256(
+    abi.encodePacked(CowAuthLibrary.ORDER_TYPE_STRING, WRAPPER_AND_APP_DATA_STRUCT_DEF, WRAPPER_PARAMS_STRUCT_DEF)
+);
 
 // Human readable name of this wrapper, used both as `name()` and as the EIP-712 domain name users see when signing.
 string constant WRAPPER_NAME = "Basic Auth Demo Wrapper";
@@ -43,15 +49,14 @@ contract BasicAuthWrapper is CowAuthWrapper {
     /// @param settlement The CoW settlement contract
     constructor(ICowSettlement settlement)
         CowAuthWrapper(
-            WRAPPER_NAME, WRAPPER_VERSION, WRAPPER_AND_APP_DATA_STRUCT_DEF, _referencedTypeDefs(), settlement
+            WRAPPER_NAME,
+            WRAPPER_VERSION,
+            ORDER_STRUCT_TYPE_HASH,
+            WRAPPER_AND_APP_DATA_STRUCT_TYPE_HASH,
+            WRAPPER_PARAMS_STRUCT_TYPE_HASH,
+            settlement
         )
     {}
-
-    /// @dev The struct definitions referenced by `WRAPPER_AND_APP_DATA_STRUCT_DEF`.
-    function _referencedTypeDefs() private pure returns (string[] memory defs) {
-        defs = new string[](1);
-        defs[0] = WRAPPER_PARAMS_STRUCT_DEF;
-    }
 
     /// @notice A human readable label for this wrapper
     /// @return The wrapper name
@@ -60,13 +65,13 @@ contract BasicAuthWrapper is CowAuthWrapper {
     }
 
     /// @inheritdoc CowAuthWrapper
-    /// @notice Returns the EIP-712 encoded `WrapperParams`, whose keccak256 is `hashStruct(WrapperParams)`.
+    /// @notice Returns the EIP-712 `encodeData` of `WrapperParams` (without the type hash).
     /// @param wrapperData The raw `abi.encode(WrapperParams)` params
-    function _wrapperSigningData(bytes calldata wrapperData) internal pure override returns (bytes memory) {
+    function _wrapperEncodeData(bytes calldata wrapperData) internal pure override returns (bytes memory) {
         WrapperParams memory params = abi.decode(wrapperData, (WrapperParams));
 
         // Everything is re-encoded verbatim except `params.label`, which is a dynamic length string we should keccak instead.
-        return abi.encode(WRAPPER_PARAMS_TYPE_HASH, params.target, params.amount, keccak256(bytes(params.label)));
+        return abi.encode(params.target, params.amount, keccak256(bytes(params.label)));
     }
 
     /// @inheritdoc CowAuthWrapper
