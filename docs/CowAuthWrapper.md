@@ -34,7 +34,7 @@ harmless. A good example of this is a Flash Loan wrapper. It is simpler and chea
 
 By making use of the [Cow Settlement contract's EIP-1271 signing capability](https://docs.cow.fi/cow-protocol/reference/core/signing-schemes#erc-1271), the authorization of an order can be replaced for the wrapper's own needs. 
 
-#[CoW Auth Wrapper System Diagram](./CowAuthWrapper.png)
+![CoW Auth Wrapper System Diagram](./CowAuthWrapper.png)
 
 The general flow is:
 
