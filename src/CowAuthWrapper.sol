@@ -311,7 +311,7 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     ///
     ///      SECURITY: `isValidSignature` accepts an order only for the owner returned here, and it identifies the
     ///      owner as its caller. However, if multiple users are authorized to trade from the same `_settlementOrderOwner`,
-    ///      any authenticated owner could send funds from any other owner. Therefore, do not share multiple authorized 
+    ///      any authenticated owner could send funds from any other owner. Therefore, do not share multiple authorized
     ///      accounts for a single `_settlementOrderOwner`.
     function _settlementOrderOwner(
         bytes calldata,
