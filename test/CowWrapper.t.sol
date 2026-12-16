@@ -101,11 +101,7 @@ contract CowWrapperTest is Test {
         wrapper1.wrappedSettle(settleData, wrapperData);
 
         // Mock incorrect bytes4 calldata returned
-        vm.mockCall(
-            address(wrapper2),
-            ICowWrapper.wrappedSettle.selector,
-            "0x12341234" // Same length but not going to be the expected magic value
-        );
+        vm.mockCall(address(wrapper2), ICowWrapper.wrappedSettle.selector, abi.encode(bytes4(0x12341234)));
         vm.expectRevert(abi.encodeWithSelector(CowWrapper.InvalidNextWrapper.selector, address(wrapper2)));
         wrapper1.wrappedSettle(settleData, wrapperData);
 
@@ -113,7 +109,7 @@ contract CowWrapperTest is Test {
         vm.mockCall(
             address(wrapper2),
             ICowWrapper.wrappedSettle.selector,
-            abi.encodePacked(ICowWrapper.wrappedSettle.selector, "foobar") // Has magic value for the first 4 bytes, but not after
+            abi.encodePacked(abi.encode(ICowWrapper.wrappedSettle.selector), "foobar") // Has magic value for the first 4 bytes, but not after
         );
         vm.expectRevert(abi.encodeWithSelector(CowWrapper.InvalidNextWrapper.selector, address(wrapper2)));
         wrapper1.wrappedSettle(settleData, wrapperData);
@@ -204,7 +200,7 @@ contract CowWrapperTest is Test {
         vm.expectCall(address(wrapper3), 0, abi.encodePacked(ICowWrapper.wrappedSettle.selector), 1);
 
         // the settlement gets called with the full data
-        vm.expectCall(address(mockSettlement), new bytes(0));
+        vm.expectCall(address(mockSettlement), 0, settleData, 1);
 
         // Call wrapper1 as the solver
         vm.prank(solver);
