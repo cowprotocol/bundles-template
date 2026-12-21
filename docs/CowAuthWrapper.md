@@ -210,9 +210,10 @@ that one of its authorizing owners signs can spend everything the order owner ho
 
 ## Things to keep in mind
 
-- **Partially fillable orders re-run your logic.** The authorization isn't consumed on use. A
-  fill-or-kill order can only be settled once (the settlement rejects refills), but each fill of a
-  partially fillable order runs `_authedWrap` again with the same params. Design for that, or require
+- **Partially fillable orders may re-run your logic.** The authorization isn't consumed on use. A
+  fill-or-kill order can only be settled once (the settlement rejects refills), but an order can
+  span multiple settlements if its partially fillable. Any settlements containing the wrapper call
+  will include the same call to the wrapper again. Be sure to consider this case, or require
   fill-or-kill orders.
 - **Orders can be revoked, permanently.** `setPreApprovedHash(wrapperOrderDigest, false)` marks the digest
   as consumed. This cancels the order whether it was pre-approved or ECDSA-signed, and it can never be
