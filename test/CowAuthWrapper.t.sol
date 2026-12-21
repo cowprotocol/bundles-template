@@ -95,6 +95,23 @@ contract MockSettlement is ICowSettlement {
     function setPreSignature(bytes calldata, bool) external {} // solhint-disable-line no-empty-blocks
 }
 
+// Writes and reads one transient slot. Helps for confirming tests are not vacuous.
+contract TransientProbe {
+    function set() external {
+        // solhint-disable-next-line no-inline-assembly
+        assembly {
+            tstore(0, 1)
+        }
+    }
+
+    function get() external view returns (uint256 value) {
+        // solhint-disable-next-line no-inline-assembly
+        assembly {
+            value := tload(0)
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -170,7 +187,7 @@ contract CowAuthWrapperTest is Test {
         // solhint-enable gas-small-strings
         assertEq(
             wrapper.ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH(),
-            vm.eip712HashType(string.concat(CowAuthLibrary.SETTLEMENT_ORDER_TYPE_STRING, params, envelope)),
+            vm.eip712HashType(string.concat(CowAuthLibrary.AUTH_WRAPPER_ORDER_TYPE_STRING, params, envelope)),
             "order type hash"
         );
         assertEq(
@@ -322,31 +339,10 @@ contract CowAuthWrapperTest is Test {
         internal
         returns (bytes memory settleData, bytes memory wrapperData, bytes32 settlementOrderDigest, uint32 validTo)
     {
-        address sellToken = owner;
-        validTo = uint32(block.timestamp + 1 hours);
-
-        WrapperParams memory params = WrapperParams({target: owner, amount: 42_000e18, label: "revert-label"});
-        bytes32 nestedAppData = keccak256("revert-app-data");
-        (, bytes32 orderAppData) = _appDataHashes(nestedAppData, params);
-
-        bytes memory orderData =
-            _buildEncodeData(sellToken, address(0xBEEF), address(0xCAFE), 1 ether, 2000e6, validTo, orderAppData, 0);
-
-        settlementOrderDigest =
-            _orderDigest(wrapper.SETTLEMENT_DOMAIN_SEPARATOR(), CowAuthLibrary.SETTLEMENT_ORDER_TYPE_HASH, orderData);
-        bytes32 wrapperOrderDigest = _orderDigest(
-            wrapper.WRAPPER_DOMAIN_SEPARATOR(), wrapper.ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH(), orderData
-        );
-
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(ownerKey, wrapperOrderDigest);
+        (wrapperData, settlementOrderDigest,, validTo) = _signedWrapperData("revert");
         // The owner's signature travels in wrapperData; the EIP-1271 signatureData is unused.
         mockSettlement.setCallback(address(wrapper), settlementOrderDigest, hex"", validTo);
-
-        settleData = abi.encodeCall(
-            ICowSettlement.settle,
-            (new address[](0), new uint256[](0), new ICowSettlement.Trade[](0), _emptyInteractions())
-        );
-        wrapperData = _buildWrapperData(nestedAppData, orderData, abi.encodePacked(r, s, v), params);
+        settleData = _emptySettleData();
     }
 
     function _chained(bytes memory wrapperData) internal pure returns (bytes memory) {
@@ -370,6 +366,27 @@ contract CowAuthWrapperTest is Test {
         );
     }
 
+    /// @dev Reverts unless transient storage survives between this test's top-level calls.
+    function _assertNotIsolated() internal {
+        TransientProbe probe = new TransientProbe();
+        probe.set();
+        assertEq(probe.get(), 1, "test must run with isolate = false");
+    }
+
+    /// @dev Owner ECDSA-signs a fresh order whose params and app data are derived from `label`.
+    function _signedWrapperData(string memory label)
+        internal
+        view
+        returns (bytes memory wrapperData, bytes32 settlementOrderDigest, bytes32 wrapperOrderDigest, uint32 validTo)
+    {
+        WrapperParams memory params = WrapperParams({target: owner, amount: 1, label: label});
+        bytes32 nestedAppData = keccak256(bytes(label));
+        bytes memory orderData;
+        (orderData, settlementOrderDigest, wrapperOrderDigest, validTo) = _prepareOrder(nestedAppData, params);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(ownerKey, wrapperOrderDigest);
+        wrapperData = _buildWrapperData(nestedAppData, orderData, abi.encodePacked(r, s, v), params);
+    }
+
     /// @dev An order whose ECDSA signature (carried in wrapperData) recovers to someone other than the owner
     ///      is rejected in `_wrap`, before settlement runs.
     function test_wrappedSettle_revertsOnWrongEcdsaSigner() public {
@@ -388,14 +405,8 @@ contract CowAuthWrapperTest is Test {
 
     /// @dev An owner can revoke an order they signed by marking its wrapper digest as consumed.
     function test_wrappedSettle_revertsIfSignedOrderRevoked() public {
-        WrapperParams memory params = WrapperParams({target: owner, amount: 1, label: "x"});
-        bytes32 nestedAppData = keccak256("revoked");
-        (bytes memory orderData, bytes32 sDigest, bytes32 wDigest, uint32 validTo) =
-            _prepareOrder(nestedAppData, params);
-
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(ownerKey, wDigest);
+        (bytes memory wrapperData, bytes32 sDigest, bytes32 wDigest, uint32 validTo) = _signedWrapperData("revoked");
         mockSettlement.setCallback(address(wrapper), sDigest, hex"", validTo);
-        bytes memory wrapperData = _buildWrapperData(nestedAppData, orderData, abi.encodePacked(r, s, v), params);
 
         vm.prank(owner);
         wrapper.setPreApprovedHash(wDigest, false);
@@ -458,6 +469,62 @@ contract CowAuthWrapperTest is Test {
         bytes32 unknownDigest = keccak256("never committed");
         vm.expectRevert(abi.encodeWithSelector(CowAuthWrapper.UnknownOrder.selector, unknownDigest));
         wrapper.isValidSignature(unknownDigest, hex"");
+    }
+
+    /// @dev Once `wrappedSettle` returns, the authorization for isValidSignature should be cleared
+    /// forge-config: default.isolate = false
+    function test_isValidSignature_rejectsAfterWrapCompletes() public {
+        _assertNotIsolated();
+        (bytes memory settleData, bytes memory wrapperData, bytes32 digest,) = _buildValidEcdsaOrder();
+
+        wrapper.wrappedSettle(settleData, _chained(wrapperData));
+        assertTrue(mockSettlement.settleWasCalled());
+
+        vm.prank(address(mockSettlement));
+        vm.expectRevert(abi.encodeWithSelector(CowAuthWrapper.UnknownOrder.selector, digest));
+        wrapper.isValidSignature(digest, hex"");
+    }
+
+    /// @dev A wrapped settlement containing the same order should be possible.
+    /// forge-config: default.isolate = false
+    function test_wrappedSettle_sameOrderInTwoSettlementsInOneTx() public {
+        _assertNotIsolated();
+        (bytes memory settleData, bytes memory wrapperData, bytes32 digest, uint32 validTo) = _buildValidEcdsaOrder();
+
+        wrapper.wrappedSettle(settleData, _chained(wrapperData));
+        wrapper.wrappedSettle(settleData, _chained(wrapperData));
+
+        bytes memory orderUid = abi.encodePacked(digest, address(wrapper), validTo);
+        assertEq(mockSettlement.filledAmount(orderUid), 2 ether, "both settlements filled");
+    }
+
+    /// @dev Wrapping with the same order twice within one chain is rejected
+    function test_wrappedSettle_revertsOnDoubleWrapInSameChain() public {
+        (bytes memory settleData, bytes memory wrapperData, bytes32 digest,) = _buildValidEcdsaOrder();
+        // The wrapper calls itself as the next wrapper in the chain, so it must be a registered solver.
+        MockCowAuthentication(address(mockSettlement.authenticator())).setSolver(address(wrapper), true);
+
+        bytes memory chain = abi.encodePacked(_chained(wrapperData), address(wrapper), _chained(wrapperData));
+
+        vm.expectRevert(abi.encodeWithSelector(CowAuthWrapper.UnexpectedDoubleWrap.selector, digest));
+        wrapper.wrappedSettle(settleData, chain);
+    }
+
+    /// @dev Two different orders through the same wrapper should work as normal
+    function test_wrappedSettle_twoDifferentOrdersInSameChain() public {
+        MockCowAuthentication(address(mockSettlement.authenticator())).setSolver(address(wrapper), true);
+
+        (bytes memory wd1, bytes32 sDigest1,, uint32 validTo) = _signedWrapperData("chain-first");
+        (bytes memory wd2, bytes32 sDigest2,,) = _signedWrapperData("chain-second");
+        assertNotEq(sDigest1, sDigest2, "orders must differ");
+
+        // The mock validates and fills only order 1 (the inner wrap), which passes. The outer wrap of order 2
+        // then gets past the double-wrap check and fails only on its own fill check.
+        mockSettlement.setCallback(address(wrapper), sDigest1, hex"", validTo);
+        bytes memory chain = abi.encodePacked(_chained(wd2), address(wrapper), _chained(wd1));
+
+        vm.expectRevert(abi.encodeWithSelector(CowAuthWrapper.OrderNotFilled.selector, sDigest2));
+        wrapper.wrappedSettle(_emptySettleData(), chain);
     }
 
     // -----------------------------------------------------------------------

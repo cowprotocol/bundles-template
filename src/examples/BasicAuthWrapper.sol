@@ -60,7 +60,7 @@ contract BasicAuthWrapper is CowAuthWrapper {
     function _orderTypeHash() private pure returns (bytes32) {
         return keccak256(
             abi.encodePacked(
-                CowAuthLibrary.SETTLEMENT_ORDER_TYPE_STRING,
+                CowAuthLibrary.AUTH_WRAPPER_ORDER_TYPE_STRING,
                 CowAuthLibrary.wrapperAndAppDataTypeDef(WRAPPER_PARAMS_TYPE_NAME),
                 WRAPPER_PARAMS_STRUCT_DEF
             )

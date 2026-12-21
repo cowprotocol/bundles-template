@@ -48,7 +48,7 @@ contract CowAuthWrapperUnitTest is Test {
         );
         assertEq(
             w.ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH(),
-            vm.eip712HashType(string.concat(CowAuthLibrary.SETTLEMENT_ORDER_TYPE_STRING, envelope, outer, inner)),
+            vm.eip712HashType(string.concat(CowAuthLibrary.AUTH_WRAPPER_ORDER_TYPE_STRING, envelope, outer, inner)),
             "order type hash"
         );
     }
@@ -152,7 +152,7 @@ function nestedEnvelopeTypeHash() pure returns (bytes32) {
 function nestedOrderTypeHash() pure returns (bytes32) {
     return keccak256(
         abi.encodePacked(
-            CowAuthLibrary.SETTLEMENT_ORDER_TYPE_STRING, INNER_STRUCT_DEF, OUTER_STRUCT_DEF, nestedEnvelopeDef()
+            CowAuthLibrary.AUTH_WRAPPER_ORDER_TYPE_STRING, INNER_STRUCT_DEF, OUTER_STRUCT_DEF, nestedEnvelopeDef()
         )
     );
 }

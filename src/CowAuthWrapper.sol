@@ -105,6 +105,8 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     error UnknownOrder(bytes32 orderDigest);
     /// @dev After settlement returned, the order this wrapper authorized was not actually filled
     error OrderNotFilled(bytes32 settlementOrderDigest);
+    /// @dev The wrapper was called twice for the same order in the same settlement
+    error UnexpectedDoubleWrap(bytes32 settlementOrderDigest);
 
     /// @dev Transient-storage namespace for recalling orders which have been approved during isValidSignature
     // solhint-disable-next-line gas-small-strings
@@ -170,22 +172,39 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
         require(wrapperData.length >= CowAuthLibrary.WRAPPER_PARAMS_OFFSET, InvalidWrapperData(wrapperData));
 
         // Unpack
-        bytes calldata signature = wrapperData[CowAuthLibrary.SIGNATURE_OFFSET:CowAuthLibrary.WRAPPER_PARAMS_OFFSET];
         bytes calldata wrapperParams = wrapperData[CowAuthLibrary.WRAPPER_PARAMS_OFFSET:];
 
         // Perform the validations
-        (bytes memory orderUid, uint256 filledBefore, bytes32 settlementOrderDigest) = _commitOrder(
-            wrapperData[CowAuthLibrary.ORDER_DATA_OFFSET:CowAuthLibrary.SIGNATURE_OFFSET],
+        (bytes memory orderUid, uint256 filledBefore, bytes32 settlementOrderDigest, bytes32 transientDigestSlot) = _verifyOrder(
+            wrapperData[CowAuthLibrary.ORDER_DATA_OFFSET:CowAuthLibrary.SIGNATURE_OFFSET], // orderData
             wrapperParams,
-            bytes32(wrapperData[:CowAuthLibrary.NESTED_APP_DATA_LENGTH]),
-            signature
+            bytes32(wrapperData[:CowAuthLibrary.NESTED_APP_DATA_LENGTH]), // nestedAppData
+            wrapperData[CowAuthLibrary.SIGNATURE_OFFSET:CowAuthLibrary.WRAPPER_PARAMS_OFFSET] // signature
         );
+
+        // Set the transient storage to authorize the order
+        {
+            bytes32 initialSlotData;
+            // solhint-disable-next-line no-inline-assembly
+            assembly {
+                initialSlotData := tload(transientDigestSlot)
+                tstore(transientDigestSlot, 1)
+            }
+
+            require(initialSlotData == bytes32(0), UnexpectedDoubleWrap(settlementOrderDigest));
+        }
 
         // Execute this wrapper's payload operation and continue the chain
         _authedWrap(settleData, wrapperParams, remainingWrapperData);
 
         // Confirm the settlement actually filled the order we expected.
         require(SETTLEMENT.filledAmount(orderUid) > filledBefore, OrderNotFilled(settlementOrderDigest));
+
+        // Reset the transient storage in case a second settlement calls the wrapper again
+        // solhint-disable-next-line no-inline-assembly
+        assembly {
+            tstore(transientDigestSlot, 0)
+        }
     }
 
     /// @notice Authorizes the order being wrapped and records it for the upcoming `isValidSignature` call
@@ -200,12 +219,21 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
     /// @return orderUid The GPv2 order UID `settlementOrderDigest ‖ owner ‖ validTo`
     /// @return filledBefore The settlement's `filledAmount` for the order before settling
     /// @return settlementOrderDigest The order digest as recognized by the settlement contract
-    function _commitOrder(
+    function _verifyOrder(
         bytes calldata orderData,
         bytes calldata wrapperParams,
         bytes32 nestedAppData,
         bytes calldata signature
-    ) private returns (bytes memory orderUid, uint256 filledBefore, bytes32 settlementOrderDigest) {
+    )
+        private
+        view
+        returns (
+            bytes memory orderUid,
+            uint256 filledBefore,
+            bytes32 settlementOrderDigest,
+            bytes32 transientDigestSlot
+        )
+    {
         // Verify that the nestedAppData corresponds with the appData in the order
         {
             bytes32 orderAppData = _computeOrderAppData(nestedAppData, wrapperParams);
@@ -233,21 +261,14 @@ abstract contract CowAuthWrapper is CowWrapper, PreApprovedHashes, EIP712, IERC1
             }
         }
 
-        // Authorize the settlementOrderDigest for trading
         address settlementOrderOwner = _settlementOrderOwner(orderData, wrapperParams);
-        {
-            bytes32 digestSlot = _pendingSlot(settlementOrderDigest, settlementOrderOwner);
-            // solhint-disable-next-line no-inline-assembly
-            assembly {
-                tstore(digestSlot, wrapperOrderDigest)
-            }
-        }
 
         // We also need the order UID to check the order trade status
         orderUid = abi.encodePacked(
             settlementOrderDigest, settlementOrderOwner, uint32(uint256(bytes32(orderData[32 * 5:32 * 6])))
         );
         filledBefore = SETTLEMENT.filledAmount(orderUid);
+        transientDigestSlot = _pendingSlot(settlementOrderDigest, settlementOrderOwner);
     }
 
     /// @notice Computes the `orderAppData` (`hashStruct(WrapperAndAppData)`) that the CoW order MUST carry in
