@@ -25,7 +25,7 @@ library CowAuthLibrary {
     /// @dev The EIP-712 definition of the `Order` struct whose `appData` is a `WrapperAndAppData` envelope. The
     ///      `ORDER_PLUS_WRAPPER_AND_APP_DATA_TYPE_HASH` of a wrapper is the keccak256 of this definition followed by
     ///      the definitions of `WrapperAndAppData` and of every struct type it references, sorted by name.
-    string internal constant SETTLEMENT_ORDER_TYPE_STRING =
+    string internal constant AUTH_WRAPPER_ORDER_TYPE_STRING =
         "Order(address sellToken,address buyToken,address receiver,uint256 sellAmount,uint256 buyAmount,uint32 validTo,WrapperAndAppData wrapperAndAppData,uint256 feeAmount,string kind,bool partiallyFillable,string sellTokenBalance,string buyTokenBalance)";
 
     // solhint-enable gas-small-strings
