@@ -6,6 +6,20 @@ This project is meant to be used as a templated during the creation of new Githu
 
 It will contain some useful configuration files and scripts, that can be used also with existing projects (manually copied).
 
+## Wrappers
+
+This repository contains base contracts for building CoW Protocol settlement Atomic Bundles (also called "Wrappers"), plus examples.
+
+| Contract | Description | Docs |
+| --- | --- | --- |
+| [`CowWrapper`](src/CowWrapper.sol) | A base contract which must be extended by all wrappers. | See the natspec in the source |
+| [`CowAuthWrapper`](src/CowAuthWrapper.sol) | Extends `CowWrapper` so the wrapper's params are authorized by the user. | [docs/CowAuthWrapper.md](docs/CowAuthWrapper.md) |
+
+Examples:
+
+- [`EmptyWrapper`](src/examples/EmptyWrapper.sol): a minimal `CowWrapper` that passes straight through.
+- [`BasicAuthWrapper`](src/examples/BasicAuthWrapper.sol): a minimal `CowAuthWrapper` that emits the user-authorized params.
+
 ## Usage
 
 ### Just commands

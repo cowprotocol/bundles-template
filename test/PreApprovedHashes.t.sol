@@ -114,11 +114,14 @@ contract PreApprovedHashesUnitTest is Test {
         // Initially 0
         assertEq(c.preApprovedHashes(USER, hash), 0, "Should be 0 initially");
 
-        // After approval, non-zero
+        // After approval, PRE_APPROVED
         vm.prank(USER);
         c.setPreApprovedHash(hash, true);
-        uint256 approvedValue = c.preApprovedHashes(USER, hash);
-        assertGt(approvedValue, 0, "Should be non-zero if approved");
+        assertEq(
+            c.preApprovedHashes(USER, hash),
+            uint256(keccak256("PreApprovedHashes.PreApproved")),
+            "Should be PRE_APPROVED"
+        );
 
         // After revocation, its CONSUMED
         vm.prank(USER);

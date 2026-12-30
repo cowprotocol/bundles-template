@@ -26,6 +26,10 @@ contract MockCowSettlement is ICowSettlement {
     ICowAuthentication public immutable AUTH;
     mapping(bytes => bool) public preSignatures;
 
+    /// @dev Satisfies ICowSettlement.filledAmount. This mock never fills orders, so it stays zero — the
+    ///      plain (non-auth) CowWrapper tests that use this mock do not exercise the fill check.
+    mapping(bytes => uint256) public override filledAmount;
+
     constructor(address _auth) {
         AUTH = ICowAuthentication(_auth);
     }
@@ -52,7 +56,9 @@ contract MockCowSettlement is ICowSettlement {
     {
         for (uint256 i = 0; i < interactions.length; ++i) {
             for (uint256 j = 0; j < interactions[i].length; ++j) {
-                Address.functionCall(interactions[i][j].target, interactions[i][j].callData);
+                Address.functionCallWithValue(
+                    interactions[i][j].target, interactions[i][j].callData, interactions[i][j].value
+                );
             }
         }
     }
